@@ -4,7 +4,7 @@
 
 A portable Windows admin toolbox that always runs elevated. Python and tkinter, one exe, fifteen tools, no runtime dependencies.
 
-![Windows Power Tool with the IP Scanner open](assets/screenshots/dark-ip-scanner.png)
+![Windows Power Tool with the Space Analyzer open](assets/screenshots/dark-space-analyzer.png)
 
 ## Download
 
@@ -84,7 +84,7 @@ pip install -r requirements.txt
 pyinstaller --noconfirm build.spec
 ```
 
-Output lands in `dist\WindowsPowerTool.exe` (onefile, no console, asks for admin on launch). To regenerate the app icon, run `python assets/generate_icon.py`, which needs Pillow. The sidebar icons live in `assets/icons/` and are rebuilt by `python assets/generate_icons.py`.
+Output lands in `dist\WindowsPowerTool.exe` (onefile, no console, asks for admin on launch). To regenerate the app icon, run `python assets/generate_icon.py`, which needs Pillow. The sidebar icons live in `assets/icons/` and are rebuilt by `python assets/generate_icons.py`. The README screenshot is captured with `python assets/make_screenshot.py space_analyzer dark-space-analyzer.png` (also needs Pillow; swap the tool name for whatever was added last).
 
 ## Notes
 
