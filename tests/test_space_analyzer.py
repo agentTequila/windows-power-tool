@@ -195,5 +195,64 @@ class ScanEngineTests(unittest.TestCase):
         self.assertFalse(result.cancelled)
 
 
+class BlocklistTests(unittest.TestCase):
+    def test_protected_subtrees_refused(self):
+        for path in (r"C:\Windows\System32",
+                     r"C:\Windows\WinSxS",
+                     r"C:\Program Files\SomeApp",
+                     r"C:\Program Files (x86)\SomeApp",
+                     r"C:\ProgramData\X"):
+            self.assertTrue(space_analyzer.is_protected(path), path)
+
+    def test_allowlist_passes(self):
+        for path in (r"C:\Windows\Temp",
+                     r"C:\Windows\SoftwareDistribution\Download",
+                     r"C:\Windows\Prefetch",
+                     r"C:\Windows.old",
+                     r"C:\Windows.old\Users"):
+            self.assertFalse(space_analyzer.is_protected(path), path)
+        # boundary: allowlist prefix must end at a separator
+        self.assertTrue(space_analyzer.is_protected(r"C:\Windows\Temporary"))
+        self.assertTrue(space_analyzer.is_protected(
+            r"C:\Windows\SoftwareDistribution\DownloadOld"))
+
+    def test_drive_root_refused(self):
+        self.assertTrue(space_analyzer.is_protected("C:\\"))
+        self.assertTrue(space_analyzer.is_protected("C:"))
+        self.assertTrue(space_analyzer.is_protected("D:\\"))
+
+    def test_pagefile_hiberfil_refused(self):
+        self.assertTrue(space_analyzer.is_protected("C:\\pagefile.sys"))
+        self.assertTrue(space_analyzer.is_protected("D:\\some\\hiberfil.sys"))
+
+    def test_users_top_refused_child_allowed(self):
+        self.assertTrue(space_analyzer.is_protected("C:\\Users"))
+        self.assertFalse(space_analyzer.is_protected(
+            r"C:\Users\Sujon\AppData\Local\npm-cache"))
+        self.assertFalse(space_analyzer.is_protected(r"C:\UsersX"))
+
+    def test_normalization(self):
+        # trailing slash, mixed case, forward slashes
+        self.assertFalse(space_analyzer.is_protected("c:\\windows\\temp\\"))
+        self.assertTrue(space_analyzer.is_protected("C:/Windows/System32/"))
+        self.assertTrue(space_analyzer.is_protected("C:\\WINDOWS\\system32"))
+        self.assertFalse(space_analyzer.is_protected("d:/games/"))
+
+    def test_ordinary_paths_allowed(self):
+        self.assertFalse(space_analyzer.is_protected("D:\\Games"))
+        self.assertFalse(space_analyzer.is_protected(
+            r"C:\Users\Sujon\Downloads\x.zip"))
+
+    def test_clean_selection_splits(self):
+        paths = ["C:\\Windows\\System32", "D:\\Games",
+                 "C:\\Windows\\Temp", "C:\\pagefile.sys",
+                 r"C:\Users\Sujon\Downloads\x.zip"]
+        allowed, blocked = space_analyzer.clean_selection(paths)
+        self.assertEqual(allowed, ["D:\\Games", "C:\\Windows\\Temp",
+                                   r"C:\Users\Sujon\Downloads\x.zip"])
+        self.assertEqual(blocked, ["C:\\Windows\\System32",
+                                   "C:\\pagefile.sys"])
+
+
 if __name__ == "__main__":
     unittest.main()

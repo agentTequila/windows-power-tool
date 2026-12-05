@@ -6,6 +6,48 @@ import threading
 
 TOP_FILES = 500
 
+PROTECTED = ("\\Windows", "\\Program Files", "\\Program Files (x86)",
+             "\\ProgramData")
+ALLOWED = ("\\Windows\\Temp", "\\Windows\\SoftwareDistribution\\Download",
+           "\\Windows\\Prefetch", "\\Windows.old")
+BLOCKED_FILES = ("pagefile.sys", "hiberfil.sys")
+
+
+def _under(path: str, prefix: str) -> bool:
+    """True when normalized path equals prefix or sits inside it.
+
+    Boundary-aware: the prefix must be followed by a path separator (or
+    be the whole path), so ``\\Windows\\Temp`` does not match
+    ``\\Windows\\Temporary`` and ``\\Program Files`` does not match
+    ``\\Program Files (x86)``.
+    """
+    prefix = os.path.normcase(prefix)
+    return path.startswith(prefix) and (
+        len(path) == len(prefix) or path[len(prefix)] == "\\")
+
+
+def is_protected(path: str) -> bool:
+    """True when *path* must never be deleted by the cleaner."""
+    normalized = os.path.normcase(os.path.normpath(str(path)))
+    _, rest = os.path.splitdrive(normalized)
+    if rest in ("", "\\", "."):  # drive root (or empty/current path)
+        return True
+    if (any(_under(rest, prefix) for prefix in PROTECTED)
+            and not any(_under(rest, prefix) for prefix in ALLOWED)):
+        return True
+    if os.path.basename(rest) in BLOCKED_FILES:
+        return True
+    return rest == "\\users"  # top level only; children stay cleanable
+
+
+def clean_selection(paths: list[str]) -> tuple[list[str], list[str]]:
+    """Split *paths* into ``(allowed, blocked)``, preserving order."""
+    allowed: list[str] = []
+    blocked: list[str] = []
+    for path in paths:
+        (blocked if is_protected(path) else allowed).append(path)
+    return allowed, blocked
+
 
 class Node:
     __slots__ = ("name", "size", "children", "parent")
