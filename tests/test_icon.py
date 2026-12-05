@@ -71,7 +71,7 @@ class ToolIconAssetTests(unittest.TestCase):
     def test_every_tool_has_all_three_variants(self):
         stems = {module.__name__.rsplit(".", 1)[-1]
                  for _, modules in REGISTRY for _, module in modules}
-        self.assertEqual(len(stems), 14)
+        self.assertEqual(len(stems), 15)
         for variant in ("normal_dark", "normal_light", "active"):
             for stem in stems:
                 path = ICONS_PATH / variant / f"{stem}.png"

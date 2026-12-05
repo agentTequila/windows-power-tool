@@ -2,7 +2,7 @@
 
 [![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue)](LICENSE)
 
-A portable Windows admin toolbox that always runs elevated. Python and tkinter, one exe, fourteen tools, no runtime dependencies.
+A portable Windows admin toolbox that always runs elevated. Python and tkinter, one exe, fifteen tools, no runtime dependencies.
 
 ![Windows Power Tool with the IP Scanner open](assets/screenshots/dark-ip-scanner.png)
 
@@ -11,6 +11,12 @@ A portable Windows admin toolbox that always runs elevated. Python and tkinter, 
 Get **WindowsPowerTool.exe** from the [latest release](https://github.com/agentTequila/windows-power-tool/releases/latest) and run it. Windows asks for Administrator rights through UAC, which is expected: the tool needs them.
 
 > **SmartScreen:** the exe is unsigned, so Windows may show "Windows protected your PC". Click **More info → Run anyway**.
+
+## What's new in 1.5.0
+
+**Space Analyzer** is the new one: a deep scan of a whole drive that shows you where the space actually went. You get a folder tree ranked by size and the biggest individual files, with progress ticking on screen the entire time (bytes done, folders walked, path, ETA). Tick what you want gone and it deletes only that, after listing every path and saying plainly that there's no undo. Files that are locked get skipped and reported, never force-deleted.
+
+It also refuses to touch Windows, Program Files, ProgramData and the drive root, with a few exceptions for the usual cleanup spots (`Windows\Temp`, the update download cache, Prefetch, `Windows.old`).
 
 ## What's new in 1.4.x
 
@@ -47,6 +53,7 @@ Get **WindowsPowerTool.exe** from the [latest release](https://github.com/agentT
 | Tool | What it does |
 |---|---|
 | **Disk & Cleanup** | Fixed and removable drives with size, free space and file system. A button opens Windows' own Disk Cleanup, so you choose what gets deleted. |
+| **Space Analyzer** | Deep-scans a drive and ranks folders and the biggest files by size, with live progress. Pick what to delete; protected system paths are refused and locked files are skipped. |
 | **Restore Point** | Shows the existing restore points and lets you create a new one, with confirmation. |
 | **License Info** | Windows edition, product key (from the registry, or the OEM source when that's what's available) and activation status. If Office is installed, its license status shows up too. Copy the block or open Windows activation settings. |
 

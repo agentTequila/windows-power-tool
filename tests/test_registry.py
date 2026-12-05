@@ -21,15 +21,16 @@ EXPECTED_ADMIN = [
 
 EXPECTED_SYSTEM = [
     "power_tool.tools.disk_cleanup",
+    "power_tool.tools.space_analyzer",
     "power_tool.tools.restore_point",
     "power_tool.tools.license_info",
 ]
 
 
 class RegistryTests(unittest.TestCase):
-    def test_registry_has_fourteen_tools_in_three_groups(self):
+    def test_registry_has_fifteen_tools_in_three_groups(self):
         self.assertEqual(len(REGISTRY), 3)
-        self.assertEqual(sum(len(modules) for _, modules in REGISTRY), 14)
+        self.assertEqual(sum(len(modules) for _, modules in REGISTRY), 15)
 
     def test_core_group_lists_four_tools_in_order(self):
         self.assertEqual(REGISTRY[0][0], "Core")
@@ -65,8 +66,8 @@ class RegistryTests(unittest.TestCase):
 
     def test_system_labels_are_human_readable(self):
         labels = [label for label, _ in REGISTRY[2][1]]
-        self.assertEqual(labels, ["Disk & Cleanup", "Restore Point",
-                                  "License Info"])
+        self.assertEqual(labels, ["Disk & Cleanup", "Space Analyzer",
+                                  "Restore Point", "License Info"])
 
 
 if __name__ == "__main__":

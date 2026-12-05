@@ -144,6 +144,19 @@ def draw_disk(color):
     return image
 
 
+def draw_space_analyzer(color):
+    image, draw = _canvas()
+    # disk platter, upper left
+    draw.ellipse((6, 6, 44, 22), outline=color, width=STROKE)
+    _line(draw, [(6, 14), (6, 42)], color)
+    _line(draw, [(44, 14), (44, 42)], color)
+    draw.arc((6, 36, 44, 52), 0, 180, fill=color, width=STROKE)
+    # magnifier over its lower right, handle running off the corner
+    draw.ellipse((32, 32, 64, 64), outline=color, width=STROKE)
+    _line(draw, [(61, 61), (68, 68)], color)
+    return image
+
+
 def draw_restore(color):
     image, draw = _canvas()
     draw.arc((12, 12, 60, 60), 40, 320, fill=color, width=STROKE)
@@ -174,6 +187,7 @@ ICONS = {
     "processes": draw_activity,
     "services": draw_gear,
     "disk_cleanup": draw_disk,
+    "space_analyzer": draw_space_analyzer,
     "restore_point": draw_restore,
     "license_info": draw_key,
 }

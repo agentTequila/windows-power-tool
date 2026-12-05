@@ -1,8 +1,8 @@
 from power_tool.tools import (console, disk_cleanup, installed_apps,
                               ip_scanner, license_info, log_collector,
                               network, processes, restore_point, services,
-                              speedup, system_info, usb_guard,
-                              users_groups)
+                              space_analyzer, speedup, system_info,
+                              usb_guard, users_groups)
 
 REGISTRY: list = [
     ("Core", [
@@ -22,6 +22,7 @@ REGISTRY: list = [
     ]),
     ("System", [
         ("Disk & Cleanup", disk_cleanup),
+        ("Space Analyzer", space_analyzer),
         ("Restore Point", restore_point),
         ("License Info", license_info),
     ]),
