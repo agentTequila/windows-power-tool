@@ -1,3 +1,4 @@
+import ctypes
 import os
 import sys
 import tkinter as tk
@@ -6,6 +7,27 @@ from tkinter import ttk
 from power_tool import __version__
 from power_tool.core import admin, theme
 from power_tool.tools import REGISTRY
+
+APP_ID = "agentTequila.WindowsPowerTool"
+
+
+def _app_id_target():
+    return ctypes.windll.shell32
+
+
+def _set_app_id() -> None:
+    """Give the process its own taskbar identity.
+
+    Without it, a window launched from python.exe groups under the
+    interpreter's icon (the Tk feather) instead of the app icon set by
+    ``iconbitmap``. The exe already has its own identity; this makes a
+    source run look the same.
+    """
+    try:
+        _app_id_target().SetCurrentProcessExplicitAppUserModelID(APP_ID)
+    except (AttributeError, OSError):
+        pass
+
 
 
 def _asset_path(name: str) -> str:
@@ -64,6 +86,7 @@ def _load_tool_icons() -> dict[str, dict[str, tk.PhotoImage]]:
 
 class PowerToolApp(tk.Tk):
     def __init__(self) -> None:
+        _set_app_id()  # before any window exists, or the taskbar keeps python's icon
         super().__init__()
         _apply_icon(self)
         self.title(f"Windows Power Tool {__version__}")

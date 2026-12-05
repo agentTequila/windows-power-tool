@@ -4,20 +4,32 @@ Run from the repo root:
     python assets/make_screenshot.py space_analyzer dark-space-analyzer.png
 
 The app window opens briefly, the named tool is shown, the client area is
-captured, and the window closes. Captures whatever theme is currently
-saved, so switch the app's theme first if you want the other one.
+captured, and the window closes. Drives and the elevation chip are staged
+with dummy values, so no real machine data ends up in the image. Captures
+whatever theme is currently saved, so switch the app's theme first if you
+want the other one.
 """
 
 import ctypes
 import os
 import sys
 import time
+from unittest.mock import patch
 
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from power_tool.core import admin  # noqa: E402
 from power_tool.main import PowerToolApp  # noqa: E402
+from power_tool.tools import disk_cleanup  # noqa: E402
+
+DUMMY_DRIVES = [
+    {"drive": "C:", "label": "System", "total": 549755813888,
+     "free": 137438953472, "filesystem": "NTFS", "type": 3},
+    {"drive": "D:", "label": "Data", "total": 2199023255552,
+     "free": 1610612736000, "filesystem": "NTFS", "type": 3},
+]
 
 PW_RENDERFULLCONTENT = 2
 SCREENSHOTS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -118,25 +130,27 @@ def main() -> None:
     tool = sys.argv[1] if len(sys.argv) > 1 else "space_analyzer"
     name = sys.argv[2] if len(sys.argv) > 2 else f"dark-{tool.replace('_', '-')}.png"
     _enable_dpi_awareness()
-    app = PowerToolApp()
-    try:
-        app.show_tool(f"power_tool.tools.{tool}")
-        deadline = time.monotonic() + 2.0  # let the drive query land
-        while time.monotonic() < deadline:
-            app.update()
-            time.sleep(0.05)
-        user32 = ctypes.windll.user32
-        user32.FindWindowW.restype = ctypes.c_void_p
-        hwnd = user32.FindWindowW(None, app.title())
-        if not hwnd:
-            raise SystemExit("could not find the app window")
-        image = _capture_client(hwnd)
-        os.makedirs(SCREENSHOTS, exist_ok=True)
-        path = os.path.join(SCREENSHOTS, name)
-        image.save(path)
-        print(f"Wrote {path} ({image.width}x{image.height})")
-    finally:
-        app.destroy()
+    with patch.object(disk_cleanup, "gather", return_value=DUMMY_DRIVES), \
+            patch.object(admin, "is_admin", return_value=True):
+        app = PowerToolApp()
+        try:
+            app.show_tool(f"power_tool.tools.{tool}")
+            deadline = time.monotonic() + 2.0  # let the drive query land
+            while time.monotonic() < deadline:
+                app.update()
+                time.sleep(0.05)
+            user32 = ctypes.windll.user32
+            user32.FindWindowW.restype = ctypes.c_void_p
+            hwnd = user32.FindWindowW(None, app.title())
+            if not hwnd:
+                raise SystemExit("could not find the app window")
+            image = _capture_client(hwnd)
+            os.makedirs(SCREENSHOTS, exist_ok=True)
+            path = os.path.join(SCREENSHOTS, name)
+            image.save(path)
+            print(f"Wrote {path} ({image.width}x{image.height})")
+        finally:
+            app.destroy()
 
 
 if __name__ == "__main__":

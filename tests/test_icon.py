@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from power_tool import main as app_main
 from power_tool.tools import REGISTRY
@@ -122,6 +123,20 @@ class IconPathTests(unittest.TestCase):
     def test_repo_icon_exists(self):
         self.assertTrue(os.path.isfile(os.path.join(
             str(REPO), "assets", "icon.ico")))
+
+
+class AppIdTests(unittest.TestCase):
+    def test_sets_app_user_model_id(self):
+        shell32 = Mock()
+        with patch.object(app_main, "_app_id_target", return_value=shell32):
+            app_main._set_app_id()
+        shell32.SetCurrentProcessExplicitAppUserModelID.assert_called_once_with(
+            "agentTequila.WindowsPowerTool")
+
+    def test_missing_shell32_is_silent(self):
+        with patch.object(app_main, "_app_id_target",
+                          side_effect=AttributeError):
+            app_main._set_app_id()  # must not raise
 
 
 if __name__ == "__main__":
