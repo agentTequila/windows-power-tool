@@ -755,6 +755,11 @@ class SpaceAnalyzerFrameTests(unittest.TestCase):
         self.frame._update_clean_button()
         self.assertEqual(str(self.frame._clean_button.cget("state")),
                          "disabled")
+        # spec §7.2: the progress block is hidden while cleaning
+        self.assertEqual(self.frame._progress_frame.winfo_manager(), "")
+        # and no scan can start mid-clean, whatever calls _scan
+        self.frame._scan()
+        self.fake_task.assert_called_once()
 
     def test_drives_load_failure_keeps_combo_empty(self):
         with patch.object(space_analyzer.tasks, "BackgroundTask") as task:

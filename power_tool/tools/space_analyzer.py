@@ -413,7 +413,7 @@ class SpaceAnalyzerFrame(ttk.Frame):
         return None
 
     def _scan(self) -> None:
-        if self._scanning:
+        if self._scanning or self._cleaning:
             return
         drive = self._selected_drive()
         if not drive:
@@ -624,6 +624,7 @@ class SpaceAnalyzerFrame(ttk.Frame):
 
     def _start_clean(self, allowed: list[tuple[str, int]]) -> None:
         self._cleaning = True
+        self._progress_frame.pack_forget()  # spec §7.2: hidden while cleaning
         self._scan_button.configure(state="disabled")
         self._cancel_button.configure(state="disabled")
         self._clean_button.configure(state="disabled")
