@@ -221,6 +221,23 @@ class BlocklistTests(unittest.TestCase):
         self.assertTrue(space_analyzer.is_protected("C:"))
         self.assertTrue(space_analyzer.is_protected("D:\\"))
 
+    def test_prefix_boundary_negatives_allowed(self):
+        # Near-miss prefixes must NOT be treated as protected subtrees.
+        self.assertFalse(space_analyzer.is_protected(r"C:\WindowsX"))
+        self.assertFalse(space_analyzer.is_protected(
+            r"C:\ProgramDatafoobar"))
+        self.assertFalse(space_analyzer.is_protected(r"C:\Program FilesX"))
+        self.assertFalse(space_analyzer.is_protected(r"C:\Windows.oldX"))
+
+    def test_driveless_paths_fail_closed(self):
+        # splitdrive leaves these with a separator-less ``rest``; every
+        # prefix check would miss, so they must be refused outright.
+        self.assertTrue(space_analyzer.is_protected(
+            r"Windows\System32"))
+        self.assertTrue(space_analyzer.is_protected(r"foo\bar"))
+        self.assertTrue(space_analyzer.is_protected(
+            r"C:Windows\System32"))
+
     def test_pagefile_hiberfil_refused(self):
         self.assertTrue(space_analyzer.is_protected("C:\\pagefile.sys"))
         self.assertTrue(space_analyzer.is_protected("D:\\some\\hiberfil.sys"))

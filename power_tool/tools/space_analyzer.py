@@ -30,7 +30,10 @@ def is_protected(path: str) -> bool:
     """True when *path* must never be deleted by the cleaner."""
     normalized = os.path.normcase(os.path.normpath(str(path)))
     _, rest = os.path.splitdrive(normalized)
-    if rest in ("", "\\", "."):  # drive root (or empty/current path)
+    if not rest or rest == "\\" or not rest.startswith("\\"):
+        # Drive root, empty/current path, or a drive-less/drive-relative
+        # path (e.g. ``Windows\System32``, ``C:Windows``) whose ``rest``
+        # has no leading separator: fail closed rather than fall through.
         return True
     if (any(_under(rest, prefix) for prefix in PROTECTED)
             and not any(_under(rest, prefix) for prefix in ALLOWED)):
