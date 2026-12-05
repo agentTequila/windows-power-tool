@@ -3,14 +3,20 @@ import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
+
+import tkinter as tk
 
 try:
     import _winapi
 except ImportError:  # non-Windows
     _winapi = None
 
+from power_tool.core import theme, widgets
 from power_tool.tools import space_analyzer
+
+REAL_GUARD_ADMIN = widgets.guard_admin
 
 
 class FormatTests(unittest.TestCase):
@@ -269,6 +275,503 @@ class BlocklistTests(unittest.TestCase):
                                    r"C:\Users\Sujon\Downloads\x.zip"])
         self.assertEqual(blocked, ["C:\\Windows\\System32",
                                    "C:\\pagefile.sys"])
+
+
+class SpaceAnalyzerFrameTests(unittest.TestCase):
+    FIXTURE = [
+        {"drive": "C:", "label": "System", "total": 107374182400,
+         "free": 26843545600, "filesystem": "NTFS", "type": 3},
+        {"drive": "D:", "label": "Data", "total": 536870912000,
+         "free": 536870912000, "filesystem": "exFAT", "type": 2},
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = tk.Tk()
+        cls.root.withdraw()
+        theme.apply_theme(cls.root, "dark")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.root.destroy()
+
+    def setUp(self):
+        task = patch.object(space_analyzer.tasks, "BackgroundTask")
+        self.fake_task = task.start()
+        self.addCleanup(task.stop)
+        guard = patch.object(space_analyzer.widgets, "guard_admin",
+                             return_value=True)
+        self.fake_guard = guard.start()
+        self.addCleanup(guard.stop)
+        confirm = patch.object(space_analyzer.widgets, "confirm",
+                               return_value=False)
+        self.fake_confirm = confirm.start()
+        self.addCleanup(confirm.stop)
+        scan = patch.object(space_analyzer, "scan")
+        self.fake_scan = scan.start()
+        self.addCleanup(scan.stop)
+        remove = patch.object(space_analyzer, "remove_target",
+                              return_value=(False, 0))
+        self.fake_remove = remove.start()
+        self.addCleanup(remove.stop)
+        # Every frame after-ticker is captured, never scheduled: tests
+        # drive tickers by hand and never pump the event loop (a
+        # root.update() would drain stale ``after`` callbacks left by
+        # earlier test modules and print Tcl noise).
+        after = patch.object(space_analyzer.SpaceAnalyzerFrame, "after")
+        self.fake_after = after.start()
+        self.addCleanup(after.stop)
+        self.frame = space_analyzer.SpaceAnalyzerFrame(self.root)
+        self.fake_task.reset_mock()
+
+    def _load_drives(self, drives=None):
+        items = self.FIXTURE if drives is None else drives
+        self.frame._drives_done(list(items))
+
+    def _start_scan(self):
+        """Press Scan; returns the BackgroundTask kwargs."""
+        self.frame._scan_button.invoke()
+        return self.fake_task.call_args.kwargs
+
+    def _make_result(self, cancelled=False, scanned=40):
+        root = space_analyzer.Node("C:\\")
+        games = space_analyzer.Node("Games", parent=root)
+        games.size = 30
+        root.children.append(games)
+        windows = space_analyzer.Node("Windows", parent=root)
+        windows.size = 10
+        root.children.append(windows)
+        cache = space_analyzer.Node("Cache", parent=games)
+        cache.size = 25
+        games.children.append(cache)
+        root.size = 40
+        self._made = {"root": root, "Games": games, "Windows": windows,
+                      "Cache": cache}
+        progress = space_analyzer.ScanProgress()
+        progress.scanned_bytes = scanned
+        progress.folders = 4
+        return space_analyzer.ScanResult(
+            root=root,
+            top_files=[(30, "C:\\big.bin", 1700000000.0),
+                       (10, "C:\\small.bin", 1700000500.0)],
+            progress=progress, cancelled=cancelled)
+
+    def _open_root(self):
+        """Expand the drive node through the real <<TreeviewOpen>> path.
+
+        ``when="now"`` dispatches the virtual event synchronously; a
+        root.update() would also drain stale ``after`` callbacks left
+        behind by earlier test modules and print Tcl noise.
+        """
+        tree = self.frame._folders_tree
+        root_iid = tree.get_children("")[0]
+        tree.focus(root_iid)
+        tree.event_generate("<<TreeviewOpen>>", when="now")
+        return root_iid
+
+    def _select(self, tree, iids):
+        """Select rows and dispatch <<TreeviewSelect>> through the bind."""
+        tree.selection_set(iids)
+        tree.event_generate("<<TreeviewSelect>>", when="now")
+
+    def _scanned(self):
+        """Drive loaded, scan done, drive node expanded.
+
+        Returns a mapping of child name -> iid for selection tests.
+        """
+        self._load_drives()
+        self._start_scan()
+        self.frame._scan_done(self._make_result())
+        self.fake_task.reset_mock()
+        root_iid = self._open_root()
+        children = self.frame._folders_tree.get_children(root_iid)
+        return {self.frame._folders_tree.item(child, "text"): child
+                for child in children}
+
+    def test_scan_requires_drive(self):
+        self._load_drives()
+        self.assertIn("Ready — pick a drive and press Scan.",
+                      self.frame.status.text())
+        self.assertIn("C:", str(self.frame._drive_combo.cget("values")))
+        self.assertEqual(self.frame._drive_combo.get(), "C:")
+        self.frame._drive_combo.set("")
+        self.frame._scan()
+        self.fake_task.assert_not_called()
+        self.assertIn("No drive selected", self.frame.status.text())
+        self.assertEqual(str(self.frame.status._label.cget("style")),
+                         "Warn.TLabel")
+
+    def test_scan_starts_task_and_toggles_buttons(self):
+        self._load_drives()
+        self.assertEqual(self.frame._progress_frame.winfo_manager(), "")
+        kwargs = self._start_scan()
+        self.fake_task.assert_called_once()
+        self.assertEqual(kwargs["on_done"], self.frame._scan_done)
+        self.assertEqual(kwargs["on_error"], self.frame._scan_error)
+        # the worker runs the patched scan with the frame's own objects
+        kwargs["work"]()
+        self.fake_scan.assert_called_once()
+        args = self.fake_scan.call_args.args
+        self.assertEqual(args[0], "C:\\")
+        self.assertIs(args[1], self.frame._scan_progress)
+        self.assertIs(args[2], self.frame._scan_cancel)
+        self.assertIsInstance(args[1], space_analyzer.ScanProgress)
+        self.assertIsInstance(args[2], threading.Event)
+        self.assertEqual(self.frame._used, 80530636800)
+        self.assertEqual(str(self.frame._scan_button.cget("state")),
+                         "disabled")
+        self.assertEqual(str(self.frame._cancel_button.cget("state")),
+                         "normal")
+        self.assertTrue(self.frame._scanning)
+        self.assertIsInstance(self.frame._scan_started, float)
+        self.assertEqual(self.frame._progress_frame.winfo_manager(), "pack")
+        self.assertIn("Scanning C:", self.frame.status.text())
+        self.fake_after.assert_any_call(200, self.frame._tick)
+        # the ticker updates progress only while scanning, then stops
+        self.frame._scan_progress.scanned_bytes = 402653184
+        self.fake_after.reset_mock()
+        self.frame._tick()
+        self.assertGreater(float(self.frame._progressbar.cget("value")), 0)
+        self.assertLess(float(self.frame._progressbar.cget("value")), 100)
+        self.assertIn("of ~", str(self.frame._detail_label.cget("text")))
+        self.fake_after.assert_any_call(200, self.frame._tick)
+        self.frame._scanning = False
+        self.fake_after.reset_mock()
+        self.frame._tick()
+        self.fake_after.assert_not_called()
+
+    def test_cancel_sets_event(self):
+        self._load_drives()
+        self._start_scan()
+        self.frame._cancel()
+        self.assertTrue(self.frame._scan_cancel.is_set())
+        # the status keeps "Scanning…" until the done callback arrives
+        self.assertIn("Scanning", self.frame.status.text())
+        self.assertTrue(self.frame._scanning)
+
+    def test_scan_done_populates_tabs_and_status(self):
+        self._load_drives()
+        self._start_scan()
+        result = self._make_result()
+        self.frame._scan_done(result)
+        self.assertIs(self.frame._scan_result, result)
+        self.assertFalse(self.frame._scanning)
+        self.assertEqual(str(self.frame._cancel_button.cget("state")),
+                         "disabled")
+        self.assertEqual(str(self.frame._scan_button.cget("state")),
+                         "normal")
+        self.assertEqual(float(self.frame._progressbar.cget("value")), 100.0)
+        self.assertEqual(str(self.frame._detail_label.cget("text")),
+                         "Scan complete")
+        roots = self.frame._folders_tree.get_children("")
+        self.assertEqual(len(roots), 1)
+        self.assertEqual(self.frame._folders_tree.item(roots[0], "text"),
+                         "C:\\")
+        # children arrive lazily; the root row exists from the start
+        self.assertEqual(self.frame._folders_tree.get_children(roots[0]), ())
+        files = self.frame._files_tree.get_children("")
+        self.assertEqual(len(files), 2)
+        self.assertEqual(self.frame._files_tree.item(files[0], "values")[0],
+                         "C:\\big.bin")
+        self.assertEqual(str(self.frame._clean_button.cget("state")),
+                         "disabled")
+        self.assertTrue(self.frame._folders_tree.bind("<<TreeviewSelect>>"))
+        self.assertTrue(self.frame._files_tree.bind("<<TreeviewSelect>>"))
+        # selection flips the clean button through the real binding
+        self._select(self.frame._folders_tree, [roots[0]])
+        self.assertEqual(str(self.frame._clean_button.cget("state")),
+                         "normal")
+        text = self.frame.status.text()
+        self.assertIn("Scanned 40 B", text)
+        self.assertIn("4 folders", text)
+        self.assertIn("0 inaccessible", text)
+
+    def test_scan_done_cancelled_partial_message(self):
+        self._load_drives()
+        self._start_scan()
+        self.frame._progressbar.configure(value=42)
+        result = self._make_result(cancelled=True, scanned=1234)
+        self.frame._scan_done(result)
+        self.assertFalse(self.frame._scanning)
+        self.assertEqual(str(self.frame._cancel_button.cget("state")),
+                         "disabled")
+        self.assertEqual(str(self.frame._scan_button.cget("state")),
+                         "normal")
+        # the progress block freezes at the stop point, never fakes 100
+        self.assertEqual(float(self.frame._progressbar.cget("value")), 42.0)
+        self.assertEqual(
+            self.frame.status.text(),
+            "Stopped early — 1.2 KB scanned so far. Results below are "
+            "partial.")
+        self.assertEqual(str(self.frame.status._label.cget("style")),
+                         "Warn.TLabel")
+        # results below are still usable
+        self.assertEqual(len(self.frame._folders_tree.get_children("")), 1)
+        self.assertEqual(len(self.frame._files_tree.get_children("")), 2)
+
+    def test_scan_error_reenables(self):
+        self._load_drives()
+        kwargs = self._start_scan()
+        kwargs["on_error"](RuntimeError("boom"))
+        self.assertFalse(self.frame._scanning)
+        self.assertEqual(str(self.frame._scan_button.cget("state")),
+                         "normal")
+        self.assertEqual(str(self.frame._cancel_button.cget("state")),
+                         "disabled")
+        self.assertEqual(self.frame._progress_frame.winfo_manager(), "")
+        self.assertIn("Scan failed: boom", self.frame.status.text())
+        self.assertEqual(str(self.frame.status._label.cget("style")),
+                         "Error.TLabel")
+        # the ticker is dead once scanning is over
+        self.fake_after.reset_mock()
+        self.frame._tick()
+        self.fake_after.assert_not_called()
+
+    def test_lazy_open_loads_children_sorted(self):
+        self._load_drives()
+        self._start_scan()
+        self.frame._scan_done(self._make_result())
+        tree = self.frame._folders_tree
+        root_iid = tree.get_children("")[0]
+        self.assertTrue(tree.bind("<<TreeviewOpen>>"))
+        self.assertEqual(tree.get_children(root_iid), ())
+        tree.focus(root_iid)
+        tree.event_generate("<<TreeviewOpen>>", when="now")
+        children = tree.get_children(root_iid)
+        self.assertEqual([tree.item(c, "text") for c in children],
+                         ["Games", "Windows"])  # size, largest first
+        self.assertIs(self.frame._nodes[children[0]], self._made["Games"])
+        # already populated: reopening inserts nothing twice
+        tree.focus(root_iid)
+        tree.event_generate("<<TreeviewOpen>>", when="now")
+        self.assertEqual(len(tree.get_children(root_iid)), 2)
+        # the next level loads on its own open, same ordering rule
+        tree.focus(children[0])
+        tree.event_generate("<<TreeviewOpen>>", when="now")
+        grand = tree.get_children(children[0])
+        self.assertEqual([tree.item(c, "text") for c in grand], ["Cache"])
+        self.assertEqual(len(self.frame._populated), 2)
+
+    def test_clean_requires_selection(self):
+        self._scanned()
+        self.frame._clean()
+        self.fake_guard.assert_not_called()
+        self.fake_confirm.assert_not_called()
+        self.fake_task.assert_not_called()
+        self.fake_remove.assert_not_called()
+        self.assertIn("Select folders or files",
+                      self.frame.status.text())
+        self.assertEqual(str(self.frame.status._label.cget("style")),
+                         "Warn.TLabel")
+
+    def test_clean_blocked_paths_warn_and_skip_all(self):
+        iids = self._scanned()
+        self._select(self.frame._folders_tree, [iids["Windows"]])
+        self.assertEqual(str(self.frame._clean_button.cget("state")),
+                         "normal")
+        self.frame._clean()
+        self.assertIn("Skipped 1 protected paths.",
+                      self.frame.status.text())
+        self.assertEqual(str(self.frame.status._label.cget("style")),
+                         "Warn.TLabel")
+        # everything selected was blocked: no guard, no confirm, no delete
+        self.fake_guard.assert_not_called()
+        self.fake_confirm.assert_not_called()
+        self.fake_task.assert_not_called()
+        self.fake_remove.assert_not_called()
+
+    def test_clean_blocked_mixed_proceeds_with_allowed(self):
+        iids = self._scanned()
+        self._select(self.frame._folders_tree, [iids["Games"],
+                                               iids["Windows"]])
+        seen = {}
+
+        def note(status):
+            seen["text"] = status.text()
+            return True
+
+        self.fake_guard.side_effect = note
+        self.frame._clean()
+        # the warning was already up when the guard ran: blocklist first
+        self.assertIn("Skipped 1 protected paths.", seen["text"])
+        self.fake_guard.assert_called_once()
+        self.fake_confirm.assert_called_once()
+        message = self.fake_confirm.call_args.args[2]
+        self.assertIn("C:\\Games", message)
+        self.assertNotIn("C:\\Windows", message)
+        # confirm defaults to False here: nothing started, nothing deleted
+        self.fake_task.assert_not_called()
+        self.fake_remove.assert_not_called()
+        self.assertIn("Cancelled", self.frame.status.text())
+
+    def test_clean_not_admin_never_deletes(self):
+        iids = self._scanned()
+        self._select(self.frame._folders_tree, [iids["Games"]])
+        with patch.object(space_analyzer.widgets, "guard_admin",
+                          REAL_GUARD_ADMIN), \
+             patch("power_tool.core.admin.is_admin", return_value=False), \
+             patch.object(space_analyzer.widgets, "confirm") as fake_confirm:
+            self.frame._clean()
+        fake_confirm.assert_not_called()
+        self.fake_task.assert_not_called()
+        self.fake_remove.assert_not_called()
+        self.assertIn("Run as administrator required",
+                      self.frame.status.text())
+        self.assertEqual(str(self.frame.status._label.cget("style")),
+                         "Error.TLabel")
+
+    def test_clean_confirm_cancelled_deletes_nothing(self):
+        iids = self._scanned()
+        self._select(self.frame._folders_tree, [iids["Games"]])
+        with patch.object(space_analyzer.widgets, "confirm",
+                          return_value=False):
+            self.frame._clean()
+        self.fake_guard.assert_called_once()
+        self.fake_task.assert_not_called()
+        self.fake_remove.assert_not_called()
+        self.assertIn("Cancelled", self.frame.status.text())
+        # the selection survives so the user can try again
+        self.assertEqual(str(self.frame._clean_button.cget("state")),
+                         "normal")
+
+    def test_clean_confirm_message_lists_paths_and_warning(self):
+        self._load_drives()
+        self._start_scan()
+        result = self._make_result()
+        result.top_files = [(index + 1, f"C:\\f{index:02d}.bin",
+                             1700000000.0 + index) for index in range(12)]
+        self.frame._scan_done(result)
+        self.fake_task.reset_mock()
+        file_iids = list(self.frame._files_tree.get_children(""))
+        self.assertEqual(len(file_iids), 12)
+        self._select(self.frame._files_tree, file_iids)
+        self.frame._clean()
+        self.fake_guard.assert_called_once()
+        self.fake_confirm.assert_called_once()
+        args = self.fake_confirm.call_args.args
+        self.assertEqual(args[0], self.frame)
+        self.assertEqual(args[1], "Clean selected")
+        message = args[2]
+        for index in range(10):
+            self.assertIn(f"C:\\f{index:02d}.bin", message)
+        self.assertNotIn("C:\\f10.bin", message)
+        self.assertNotIn("C:\\f11.bin", message)
+        self.assertIn("…and 2 more", message)
+        self.assertIn("Total: 78 B across 12 items.", message)
+        self.assertIn("Deletion is permanent, no undo.", message)
+        # confirm declined: no task, no deletion
+        self.fake_task.assert_not_called()
+        self.fake_remove.assert_not_called()
+
+    def test_clean_runs_and_reports_freed_skipped(self):
+        iids = self._scanned()
+        self._select(self.frame._folders_tree, [iids["Games"]])
+        files = self.frame._files_tree.get_children("")
+        self._select(self.frame._files_tree, [files[0]])
+        with patch.object(space_analyzer.widgets, "confirm",
+                          return_value=True):
+            self.frame._clean()
+        self.fake_task.assert_called_once()
+        self.assertEqual(str(self.frame._scan_button.cget("state")),
+                         "disabled")
+        self.assertEqual(str(self.frame._clean_button.cget("state")),
+                         "disabled")
+        kwargs = self.fake_task.call_args.kwargs
+        # the worker deletes each path through speedup.remove_target
+        self.fake_remove.side_effect = [(True, 100), (False, 0)]
+        kwargs["work"]()
+        progress = self.frame._clean_progress
+        self.assertEqual(progress.total, 2)
+        self.assertEqual([call.args[0] for call in
+                          self.fake_remove.call_args_list],
+                         [Path("C:\\Games"), Path("C:\\big.bin")])
+        self.assertEqual((progress.done, progress.removed, progress.freed,
+                          progress.skipped), (2, 1, 100, 1))
+        # the live ticker shows movement before the done callback lands
+        self.fake_after.reset_mock()
+        self.frame._clean_tick()
+        self.assertIn("Cleaning 2 of 2 · 100 B freed · C:\\big.bin",
+                      self.frame.status.text())
+        self.fake_after.assert_any_call(200, self.frame._clean_tick)
+        kwargs["on_done"](None)
+        self.assertFalse(self.frame._cleaning)
+        self.assertEqual(str(self.frame._scan_button.cget("state")),
+                         "normal")
+        self.assertEqual(str(self.frame._clean_button.cget("state")),
+                         "normal")
+        self.assertEqual(str(self.frame._drive_combo.cget("state")),
+                         "readonly")
+        self.assertIn(
+            "Removed 1 items · 100 B freed · 1 skipped (locked or in "
+            "use). Press Scan to refresh.", self.frame.status.text())
+        self.assertEqual(str(self.frame.status._label.cget("style")),
+                         "Success.TLabel")
+        # the clean ticker stops at the terminal state
+        self.fake_after.reset_mock()
+        self.frame._clean_tick()
+        self.fake_after.assert_not_called()
+
+    def test_clean_error_reenables(self):
+        iids = self._scanned()
+        self._select(self.frame._folders_tree, [iids["Games"]])
+        with patch.object(space_analyzer.widgets, "confirm",
+                          return_value=True):
+            self.frame._clean()
+        kwargs = self.fake_task.call_args.kwargs
+        kwargs["on_error"](RuntimeError("disk on fire"))
+        self.assertFalse(self.frame._cleaning)
+        self.assertEqual(str(self.frame._scan_button.cget("state")),
+                         "normal")
+        self.assertEqual(str(self.frame._clean_button.cget("state")),
+                         "normal")
+        self.assertEqual(str(self.frame._drive_combo.cget("state")),
+                         "readonly")
+        self.assertIn("Cleaning failed: disk on fire",
+                      self.frame.status.text())
+        self.assertEqual(str(self.frame.status._label.cget("style")),
+                         "Error.TLabel")
+        # re-enable FIRST: the ticker must be dead, not rescheduling
+        self.fake_after.reset_mock()
+        self.frame._clean_tick()
+        self.fake_after.assert_not_called()
+
+    def test_clean_button_disabled_while_cleaning(self):
+        iids = self._scanned()
+        self._select(self.frame._folders_tree, [iids["Games"]])
+        self.assertEqual(str(self.frame._clean_button.cget("state")),
+                         "normal")
+        with patch.object(space_analyzer.widgets, "confirm",
+                          return_value=True):
+            self.frame._clean()
+        self.assertTrue(self.frame._cleaning)
+        self.assertEqual(str(self.frame._clean_button.cget("state")),
+                         "disabled")
+        self.assertEqual(str(self.frame._scan_button.cget("state")),
+                         "disabled")
+        self.assertEqual(str(self.frame._drive_combo.cget("state")),
+                         "disabled")
+        self.fake_after.assert_any_call(200, self.frame._clean_tick)
+        # even a selection event can't re-enable mid-clean
+        self.frame._update_clean_button()
+        self.assertEqual(str(self.frame._clean_button.cget("state")),
+                         "disabled")
+
+    def test_drives_load_failure_keeps_combo_empty(self):
+        with patch.object(space_analyzer.tasks, "BackgroundTask") as task:
+            failing = space_analyzer.SpaceAnalyzerFrame(self.root)
+            self.assertIs(task.call_args.kwargs["work"],
+                          space_analyzer.disk_cleanup.gather)
+            task.call_args.kwargs["on_error"](
+                RuntimeError("powershell failed"))
+            self.assertIn("Reading drives failed: powershell failed",
+                          failing.status.text())
+            self.assertEqual(str(failing.status._label.cget("style")),
+                             "Error.TLabel")
+            self.assertFalse(failing._drive_combo.cget("values"))
+            failing._scan()
+            self.assertIn("No drive selected", failing.status.text())
+            # constructor only; the empty combo never starts a scan
+            task.assert_called_once()
 
 
 if __name__ == "__main__":
