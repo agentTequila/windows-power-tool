@@ -94,6 +94,14 @@ Output lands in `dist\WindowsPowerTool.exe` (onefile, no console, asks for admin
 - USB Guard writes the Removable Disks policy. Reconnect the drive after blocking or allowing; if Windows still enforces the old state, restart. It works on Pro, Enterprise and Education; Windows Home does not expose that policy.
 - The IP Scanner only reads: one ping per address, the local ARP table, and TCP connection attempts. It never changes a host.
 
+## Scope
+
+This is a hands-on toolbox for one machine at a time, not fleet management. It has no agent, no central server, no remote deployment, and no policies of its own — for managing many PCs, pair it with Group Policy, Intune or an RMM instead. It also doesn't try to replace Windows' own tools: where Windows already does a job well (Disk Cleanup, Restore Point, activation), it opens or reports on the official thing rather than reimplementing it.
+
+Some tools depend on the Windows edition. USB Guard needs the Removable Disks policy, which Home doesn't expose. Everything else runs on Home, Pro, Enterprise and Education alike.
+
 ## License
 
 PolyForm Noncommercial 1.0.0: free to use, modify and share for noncommercial purposes, but selling the software or derived versions isn't permitted. Full text in [LICENSE](LICENSE).
+
+What that means in practice: personal use, labs, research, hobby projects and other noncommercial work are covered. If a company or MSP wants to use it internally, that use has to be checked against the license terms first, because "internal business use" can still count as commercial. When in doubt, read the license or ask the author before deploying it at work.
