@@ -53,10 +53,14 @@ def record(action: str, target: str, result: str, detail: str = "") -> None:
         with _lock:
             path = log_file()
             path.parent.mkdir(parents=True, exist_ok=True)
-            _rotate(path, len(line.encode("utf-8")))
+            try:
+                _rotate(path, len(line.encode("utf-8")))
+            except OSError:
+                pass  # size cap degrades; never lose the entry
             with open(path, "a", encoding="utf-8") as fh:
                 fh.write(line)
-    except Exception:
+    except BaseException:
+        # Logging must never break an action (SystemExit included).
         pass
 
 
@@ -70,12 +74,12 @@ def audited(action: str, target: str,
         except BaseException as exc:
             try:
                 record(action, target, "failed", exc)
-            except Exception:
+            except BaseException:
                 pass
             raise
         try:
             record(action, target, "ok")
-        except Exception:
+        except BaseException:
             pass
         return value
 

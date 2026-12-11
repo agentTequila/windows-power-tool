@@ -80,6 +80,14 @@ class RecordTests(AuditTestCase):
         entry = json.loads(self.read_lines()[0])
         self.assertEqual(entry["user"], "unknown")
 
+    def test_record_never_raises_on_base_exception(self):
+        class BadStr:
+            def __str__(self):
+                raise SystemExit(1)
+
+        result = audit.record("service_start", BadStr(), "ok")
+        self.assertIsNone(result)
+
 
 class LogDirTests(AuditTestCase):
     def test_falls_back_to_home_without_localappdata(self):
@@ -112,6 +120,26 @@ class RotationTests(AuditTestCase):
         self.assertFalse(self.log_file.with_name("audit.log.1").exists())
         self.assertEqual(len(self.read_lines()), 2)
 
+    def test_rotation_failure_still_appends(self):
+        with patch.object(audit, "_rotate", side_effect=OSError("locked")):
+            audit.record("service_start", "Spooler", "ok")
+        lines = self.read_lines()
+        self.assertEqual(len(lines), 1)
+        entry = json.loads(lines[0])
+        self.assertEqual(entry["action"], "service_start")
+
+    def test_rotation_keeps_two_copies(self):
+        with patch.object(audit, "MAX_BYTES", 300):
+            for i in range(30):
+                audit.record("space_clean", "item", "ok", f"entry-{i}")
+        first = self.log_file.with_name("audit.log.1")
+        second = self.log_file.with_name("audit.log.2")
+        self.assertTrue(first.exists())
+        self.assertTrue(second.exists())
+        self.assertFalse(self.log_file.with_name("audit.log.3").exists())
+        self.assertTrue(any("entry-" in line
+                            for line in self.read_lines(second)))
+
 
 class AuditedTests(AuditTestCase):
     def test_logs_ok_and_returns_value(self):
@@ -141,6 +169,21 @@ class AuditedTests(AuditTestCase):
         with patch.object(audit, "record", side_effect=Exception("broken")):
             run = audit.audited("service_start", "Spooler", lambda: 42)
             self.assertEqual(run(), 42)
+
+    def test_audited_survives_base_exception_from_record(self):
+        with patch.object(audit, "record", side_effect=SystemExit(1)):
+            run = audit.audited("service_start", "Spooler", lambda: 42)
+            self.assertEqual(run(), 42)
+
+    def test_audited_failed_path_keeps_original_error_when_record_raises(self):
+        def boom():
+            raise RuntimeError("boom")
+
+        with patch.object(audit, "record", side_effect=SystemExit(1)):
+            run = audit.audited("process_end", "explorer", boom)
+            with self.assertRaises(RuntimeError) as ctx:
+                run()
+        self.assertEqual(str(ctx.exception), "boom")
 
     def test_logs_once_only(self):
         with patch.object(audit, "record") as fake:
