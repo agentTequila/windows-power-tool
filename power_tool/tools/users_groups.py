@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from functools import partial
 from tkinter import messagebox, simpledialog, ttk
 
-from power_tool.core import runner, tasks, widgets
+from power_tool.core import audit, runner, tasks, widgets
 
 USERS_SCRIPT = r"""
 $users = @(Get-LocalUser | ForEach-Object {
@@ -127,6 +127,31 @@ def gather() -> dict:
 def run_scripts(scripts: list[str]) -> None:
     for script in scripts:
         runner.run_powershell_checked(script, 60)
+
+
+def _audited(action: str, target: str, work, redact: str = ""):
+    """audit.audited around *work*; a *redact* string (a password) is
+    stripped from failure details so it can never reach the log."""
+    if not redact:
+        return audit.audited(action, target, work)
+
+    def run():
+        try:
+            value = work()
+        except BaseException as exc:
+            try:
+                audit.record(action, target, "failed",
+                             str(exc).replace(redact, "****"))
+            except BaseException:
+                pass
+            raise
+        try:
+            audit.record(action, target, "ok")
+        except BaseException:
+            pass
+        return value
+
+    return run
 
 
 class UsersGroupsFrame(ttk.Frame):
@@ -261,14 +286,17 @@ class UsersGroupsFrame(ttk.Frame):
         value = self._group_combo.get().strip()
         return value or None
 
-    def _start_action(self, script: str | Sequence[str],
-                      success: str) -> None:
+    def _start_action(self, script: str | Sequence[str], success: str,
+                      audit_action: str = "", audit_target: str = "",
+                      audit_redact: str = "") -> None:
         if not widgets.guard_admin(self.status):
             return
         if isinstance(script, str):
             work = partial(runner.run_powershell_checked, script, 60)
         else:
             work = partial(run_scripts, script)
+        if audit_action:
+            work = _audited(audit_action, audit_target, work, audit_redact)
         self._set_busy(True)
         self.status.set_working("Applying change...")
         tasks.BackgroundTask(
@@ -299,7 +327,8 @@ class UsersGroupsFrame(ttk.Frame):
             self.status.set_warn("Pick a group first.")
             return
         self._start_action(add_to_group_script(user, group),
-                           f"Added {user} to {group}.")
+                           f"Added {user} to {group}.",
+                           "group_add", f"{user} → {group}")
 
     def _remove_from_group(self) -> None:
         user = self._need_user()
@@ -314,14 +343,16 @@ class UsersGroupsFrame(ttk.Frame):
             self.status.set_idle("Cancelled.")
             return
         self._start_action(remove_from_group_script(user, group),
-                           f"Removed {user} from {group}.")
+                           f"Removed {user} from {group}.",
+                           "group_remove", f"{user} → {group}")
 
     def _enable(self) -> None:
         user = self._need_user()
         if user is None:
             return
         self._start_action(enable_user_script(user),
-                           f"Account {user} enabled.")
+                           f"Account {user} enabled.",
+                           "user_enable", user)
 
     def _disable(self) -> None:
         user = self._need_user()
@@ -333,7 +364,8 @@ class UsersGroupsFrame(ttk.Frame):
             self.status.set_idle("Cancelled.")
             return
         self._start_action(disable_user_script(user),
-                           f"Account {user} disabled.")
+                           f"Account {user} disabled.",
+                           "user_disable", user)
 
     def _reset_password(self) -> None:
         user = self._need_user()
@@ -353,7 +385,9 @@ class UsersGroupsFrame(ttk.Frame):
             self.status.set_error("Password must not be empty.")
             return
         self._start_action(reset_password_script(user, password),
-                           f"Password reset for {user}.")
+                           f"Password reset for {user}.",
+                           "user_password_reset", user,
+                           audit_redact=password)
 
     def _delete(self) -> None:
         user = self._need_user()
@@ -365,7 +399,8 @@ class UsersGroupsFrame(ttk.Frame):
             self.status.set_idle("Cancelled.")
             return
         self._start_action(delete_user_script(user),
-                           f"Account {user} deleted.")
+                           f"Account {user} deleted.",
+                           "user_delete", user)
 
     def _add_user(self) -> None:
         raw = simpledialog.askstring("Add user", "Username:", parent=self)
@@ -406,8 +441,10 @@ class UsersGroupsFrame(ttk.Frame):
         self.status.set_working(f"Creating user {name}...")
         tasks.BackgroundTask(
             self,
-            work=partial(run_scripts,
-                         add_user_scripts(name, password, to_admin)),
+            work=_audited("user_add", name,
+                          partial(run_scripts,
+                                  add_user_scripts(name, password, to_admin)),
+                          password),
             on_done=lambda _: self._action_done(f"User '{name}' created."),
             on_error=lambda exc: self._add_user_error(exc, password)).start()
 

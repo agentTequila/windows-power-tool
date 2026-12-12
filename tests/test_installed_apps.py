@@ -379,11 +379,13 @@ class InstalledAppsFrameTests(unittest.TestCase):
     def test_uninstall_cancelled_confirm_does_nothing(self):
         self._load()
         self.frame._tree.selection_set("1")
-        with patch.object(installed_apps.widgets, "confirm",
+        with patch.object(installed_apps.audit, "record") as fake_record, \
+             patch.object(installed_apps.widgets, "confirm",
                           return_value=False), \
              patch.object(installed_apps.runner, "start_detached") as fake:
             self.frame._uninstall()
         fake.assert_not_called()
+        fake_record.assert_not_called()
 
     def test_uninstall_confirmed_starts_uninstaller(self):
         self._load()
@@ -391,11 +393,14 @@ class InstalledAppsFrameTests(unittest.TestCase):
         self.fake_task.reset_mock()
         # Second confirm is the post-uninstall leftover prompt; declining it
         # must not start a scan task.
-        with patch.object(installed_apps.widgets, "confirm",
+        with patch.object(installed_apps.audit, "record") as fake_record, \
+             patch.object(installed_apps.widgets, "confirm",
                           side_effect=[True, False]), \
              patch.object(installed_apps.runner, "start_detached") as fake:
             self.frame._uninstall()
         fake.assert_called_once_with(["MsiExec.exe", "/X{ABC}"])
+        fake_record.assert_called_once_with(
+            "app_uninstall", "32-bit Tool", "ok")
         self.assertIn("Uninstaller started", self.frame.status.text())
         self.fake_task.assert_not_called()
 
@@ -403,11 +408,14 @@ class InstalledAppsFrameTests(unittest.TestCase):
         self._load()
         self.frame._tree.selection_set("1")
         self.fake_task.reset_mock()
-        with patch.object(installed_apps.widgets, "confirm",
+        with patch.object(installed_apps.audit, "record") as fake_record, \
+             patch.object(installed_apps.widgets, "confirm",
                           side_effect=[True, True]), \
              patch.object(installed_apps.runner, "start_detached") as fake:
             self.frame._uninstall()
         fake.assert_called_once_with(["MsiExec.exe", "/X{ABC}"])
+        fake_record.assert_called_once_with(
+            "app_uninstall", "32-bit Tool", "ok")
         self.assertTrue(self.fake_task.called)
         self.assertTrue(self.fake_task.return_value.start.called)
         self.assertIn("Scanning for leftovers", self.frame.status.text())
@@ -415,11 +423,13 @@ class InstalledAppsFrameTests(unittest.TestCase):
     def test_uninstall_launch_failure_shown_as_status_error(self):
         self._load()
         self.frame._tree.selection_set("1")
-        with patch.object(installed_apps.widgets, "confirm",
+        with patch.object(installed_apps.audit, "record") as fake_record, \
+             patch.object(installed_apps.widgets, "confirm",
                           return_value=True), \
              patch.object(installed_apps.runner, "start_detached",
                           side_effect=FileNotFoundError("gone.exe")):
             self.frame._uninstall()
+        fake_record.assert_not_called()
         self.assertIn("Could not start uninstaller",
                       self.frame.status.text())
 
@@ -537,6 +547,7 @@ class InstalledAppsFrameTests(unittest.TestCase):
         with patch.object(installed_apps, "LeftoverDialog",
                           side_effect=fake_dialog), \
              patch.object(installed_apps, "remove_path") as fake_remove, \
+             patch.object(installed_apps.audit, "record") as fake_record, \
              patch.object(installed_apps.widgets, "confirm") as fake_confirm, \
              patch.object(installed_apps.widgets, "guard_admin",
                           REAL_GUARD_ADMIN), \
@@ -576,9 +587,29 @@ class InstalledAppsFrameTests(unittest.TestCase):
             fake_remove.assert_called_once_with(folder_path)
             fake_winreg.DeleteKey.assert_called_once_with(
                 "HKEY_LOCAL_MACHINE", registry_path)
+            fake_record.assert_called_once_with(
+                "leftover_remove", "2 items", "ok", "2 removed, 0 skipped")
             self.assertIn("Removed 2 items", self.frame.status.text())
             self.assertIn("MB freed", self.frame.status.text())
             self.assertIn("skipped", self.frame.status.text())
+
+    def test_remove_leftovers_failure_records_audit_failed(self):
+        findings = [
+            {"kind": "folder", "path": Path(r"C:\Temp\Firefox"),
+             "label": r"C:\Temp\Firefox", "confidence": "high"},
+        ]
+        error = RuntimeError("folder is locked")
+        with patch.object(installed_apps.widgets, "confirm",
+                          return_value=True), \
+             patch.object(installed_apps.audit, "record") as fake_record, \
+             patch.object(installed_apps, "_delete_findings",
+                          side_effect=error):
+            self.frame._remove_leftovers(list(findings), FIXTURE[0])
+            work = self.fake_task.call_args.kwargs["work"]
+            with self.assertRaises(RuntimeError):
+                work()
+        fake_record.assert_called_once_with(
+            "leftover_remove", "1 items", "failed", error)
 
 
 class LeftoverDialogTests(unittest.TestCase):

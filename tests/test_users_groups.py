@@ -228,12 +228,18 @@ class UsersGroupsFrameTests(unittest.TestCase):
         self._load()
         self.frame._tree.selection_set("0")
         self.frame._group_combo.set("Administrators")
-        self.frame._add_to_group()
-        self.fake_task.return_value.start.assert_called_once()
-        work = self.fake_task.call_args.kwargs["work"]
-        self.assertEqual(
-            work.args[0],
-            "Add-LocalGroupMember -Group 'Administrators' -Member 'admin'")
+        with patch.object(users_groups.audit, "record") as fake_record, \
+             patch.object(users_groups.runner,
+                          "run_powershell_checked") as fake_checked:
+            self.frame._add_to_group()
+            self.fake_task.return_value.start.assert_called_once()
+            work = self.fake_task.call_args.kwargs["work"]
+            work()
+        fake_checked.assert_called_once_with(
+            "Add-LocalGroupMember -Group 'Administrators' -Member 'admin'",
+            60)
+        fake_record.assert_called_once_with(
+            "group_add", "admin → Administrators", "ok")
 
     def test_remove_cancelled_confirm_starts_no_task(self):
         self._load()
@@ -249,14 +255,19 @@ class UsersGroupsFrameTests(unittest.TestCase):
         self._load()
         self.frame._tree.selection_set("0")
         self.frame._group_combo.set("Administrators")
-        with patch.object(users_groups.widgets, "confirm",
+        with patch.object(users_groups.audit, "record") as fake_record, \
+             patch.object(users_groups.runner,
+                          "run_powershell_checked") as fake_checked, \
+             patch.object(users_groups.widgets, "confirm",
                           return_value=True):
             self.frame._remove_from_group()
-        work = self.fake_task.call_args.kwargs["work"]
-        self.assertEqual(
-            work.args[0],
+            work = self.fake_task.call_args.kwargs["work"]
+            work()
+        fake_checked.assert_called_once_with(
             "Remove-LocalGroupMember -Group 'Administrators' "
-            "-Member 'admin'")
+            "-Member 'admin'", 60)
+        fake_record.assert_called_once_with(
+            "group_remove", "admin → Administrators", "ok")
 
     def test_reset_password_cancel_dialog_starts_no_task(self):
         self._load()
@@ -282,14 +293,23 @@ class UsersGroupsFrameTests(unittest.TestCase):
     def test_reset_password_uses_asked_password(self):
         self._load()
         self.frame._tree.selection_set("0")
-        with patch.object(users_groups.widgets, "confirm",
+        with patch.object(users_groups.audit, "record") as fake_record, \
+             patch.object(users_groups.runner,
+                          "run_powershell_checked") as fake_checked, \
+             patch.object(users_groups.widgets, "confirm",
                           return_value=True), \
              patch.object(users_groups.simpledialog, "askstring",
                           return_value="S3cret!"):
             self.frame._reset_password()
-        work = self.fake_task.call_args.kwargs["work"]
-        self.assertIn("ConvertTo-SecureString 'S3cret!' -AsPlainText -Force",
-                      work.args[0])
+            work = self.fake_task.call_args.kwargs["work"]
+            work()
+        fake_checked.assert_called_once_with(
+            "Set-LocalUser -Name 'admin' -Password "
+            "(ConvertTo-SecureString 'S3cret!' -AsPlainText -Force)", 60)
+        fake_record.assert_called_once_with(
+            "user_password_reset", "admin", "ok")
+        self.assertNotIn("S3cret!",
+                         " ".join(str(a) for a in fake_record.call_args.args))
 
     def test_delete_cancelled_confirm_starts_no_task(self):
         self._load()
@@ -302,11 +322,17 @@ class UsersGroupsFrameTests(unittest.TestCase):
     def test_delete_confirmed_starts_task(self):
         self._load()
         self.frame._tree.selection_set("1")
-        with patch.object(users_groups.widgets, "confirm",
+        with patch.object(users_groups.audit, "record") as fake_record, \
+             patch.object(users_groups.runner,
+                          "run_powershell_checked") as fake_checked, \
+             patch.object(users_groups.widgets, "confirm",
                           return_value=True):
             self.frame._delete()
-        work = self.fake_task.call_args.kwargs["work"]
-        self.assertEqual(work.args[0], "Remove-LocalUser -Name 'bob'")
+            work = self.fake_task.call_args.kwargs["work"]
+            work()
+        fake_checked.assert_called_once_with(
+            "Remove-LocalUser -Name 'bob'", 60)
+        fake_record.assert_called_once_with("user_delete", "bob", "ok")
 
     def test_action_done_reports_and_refreshes(self):
         self._load()
@@ -397,6 +423,94 @@ class UsersGroupsFrameTests(unittest.TestCase):
         self.assertIn("Run as administrator required",
                       self.frame.status.text())
 
+    def test_enable_records_audit_ok(self):
+        self._load()
+        self.frame._tree.selection_set("0")
+        with patch.object(users_groups.audit, "record") as fake_record, \
+             patch.object(users_groups.runner,
+                          "run_powershell_checked") as fake_checked:
+            self.frame._enable()
+            work = self.fake_task.call_args.kwargs["work"]
+            work()
+        fake_checked.assert_called_once_with(
+            "Enable-LocalUser -Name 'admin'", 60)
+        fake_record.assert_called_once_with("user_enable", "admin", "ok")
+
+    def test_disable_records_audit_ok(self):
+        self._load()
+        self.frame._tree.selection_set("1")
+        with patch.object(users_groups.audit, "record") as fake_record, \
+             patch.object(users_groups.runner,
+                          "run_powershell_checked") as fake_checked, \
+             patch.object(users_groups.widgets, "confirm",
+                          return_value=True):
+            self.frame._disable()
+            work = self.fake_task.call_args.kwargs["work"]
+            work()
+        fake_checked.assert_called_once_with(
+            "Disable-LocalUser -Name 'bob'", 60)
+        fake_record.assert_called_once_with("user_disable", "bob", "ok")
+
+    def test_disable_records_audit_failed(self):
+        self._load()
+        self.frame._tree.selection_set("1")
+        error = RuntimeError("PowerShell failed: Access is denied")
+        with patch.object(users_groups.audit, "record") as fake_record, \
+             patch.object(users_groups.runner, "run_powershell_checked",
+                          side_effect=error), \
+             patch.object(users_groups.widgets, "confirm",
+                          return_value=True):
+            self.frame._disable()
+            work = self.fake_task.call_args.kwargs["work"]
+            with self.assertRaises(RuntimeError):
+                work()
+        fake_record.assert_called_once_with(
+            "user_disable", "bob", "failed", error)
+
+    def test_disable_cancelled_confirm_records_nothing(self):
+        self._load()
+        self.frame._tree.selection_set("1")
+        with patch.object(users_groups.audit, "record") as fake_record, \
+             patch.object(users_groups.widgets, "confirm",
+                          return_value=False):
+            self.frame._disable()
+        self.fake_task.assert_not_called()
+        fake_record.assert_not_called()
+
+    def test_reset_password_failure_never_records_password(self):
+        self._load()
+        self.frame._tree.selection_set("0")
+        error = RuntimeError(
+            "PowerShell failed: Set-LocalUser -Name 'admin' "
+            "-Password (ConvertTo-SecureString 'S3cret!' ...)")
+        with patch.object(users_groups.audit, "record") as fake_record, \
+             patch.object(users_groups.runner, "run_powershell_checked",
+                          side_effect=error), \
+             patch.object(users_groups.widgets, "confirm",
+                          return_value=True), \
+             patch.object(users_groups.simpledialog, "askstring",
+                          return_value="S3cret!"):
+            self.frame._reset_password()
+            work = self.fake_task.call_args.kwargs["work"]
+            with self.assertRaises(RuntimeError):
+                work()
+        fake_record.assert_called_once()
+        args = fake_record.call_args.args
+        self.assertEqual(args[:3], ("user_password_reset", "admin", "failed"))
+        seen = " ".join(str(a) for a in args) + " " + " ".join(
+            str(v) for v in fake_record.call_args.kwargs.values())
+        self.assertNotIn("S3cret!", seen)
+
+    def test_start_action_without_audit_action_records_nothing(self):
+        with patch.object(users_groups.audit, "record") as fake_record, \
+             patch.object(users_groups.runner,
+                          "run_powershell_checked") as fake_checked:
+            self.frame._start_action("Get-Thing", "Done.")
+            work = self.fake_task.call_args.kwargs["work"]
+            work()
+        fake_checked.assert_called_once_with("Get-Thing", 60)
+        fake_record.assert_not_called()
+
 
 class AddUserFlowTests(unittest.TestCase):
     @classmethod
@@ -483,11 +597,13 @@ class AddUserFlowTests(unittest.TestCase):
         self.fake_task.return_value.start.assert_called_once()
         kwargs = self.fake_task.call_args.kwargs
         with patch.object(users_groups.runner,
-                          "run_powershell_checked") as fake_checked:
+                          "run_powershell_checked") as fake_checked, \
+             patch.object(users_groups.audit, "record") as fake_record:
             kwargs["work"]()
         expected = users_groups.add_user_scripts("bob", "s3cret", True)
         self.assertEqual([c.args for c in fake_checked.call_args_list],
                          [(s, 60) for s in expected])
+        fake_record.assert_called_once_with("user_add", "bob", "ok")
         kwargs["on_done"](None)
         load_kwargs = self.fake_task.call_args.kwargs
         self.assertEqual(load_kwargs["work"], users_groups.gather)
@@ -512,10 +628,11 @@ class AddUserFlowTests(unittest.TestCase):
                           return_value=False), \
              patch.object(users_groups.widgets, "confirm",
                           return_value=True), \
-             patch.object(users_groups, "run_scripts") as fake_run:
+             patch.object(users_groups, "run_scripts") as fake_run, \
+             patch.object(users_groups.audit, "record"):
             self.frame._add_user()
-        work = self.fake_task.call_args.kwargs["work"]
-        work()
+            work = self.fake_task.call_args.kwargs["work"]
+            work()
         fake_run.assert_called_once()
         scripts = fake_run.call_args.args[0]
         self.assertEqual(len(scripts), 1)
@@ -572,6 +689,46 @@ class AddUserFlowTests(unittest.TestCase):
         self.assertIn("Adding user failed", self.frame.status.text())
         self.assertEqual(str(self.frame.status._label.cget("style")),
                          "Error.TLabel")
+
+    def test_add_user_records_audit_ok(self):
+        with self._prompts(), \
+             patch.object(users_groups.messagebox, "askyesno",
+                          return_value=True), \
+             patch.object(users_groups.widgets, "confirm",
+                          return_value=True), \
+             patch.object(users_groups.audit, "record") as fake_record, \
+             patch.object(users_groups, "run_scripts") as fake_run:
+            self.frame._add_user()
+            work = self.fake_task.call_args.kwargs["work"]
+            work()
+        fake_run.assert_called_once()
+        fake_record.assert_called_once_with("user_add", "bob", "ok")
+        seen = " ".join(str(a) for a in fake_record.call_args.args) + " " + \
+            " ".join(str(v) for v in fake_record.call_args.kwargs.values())
+        self.assertNotIn("s3cret", seen)
+
+    def test_add_user_failure_never_records_password(self):
+        error = RuntimeError(
+            "PowerShell failed: New-LocalUser -Name 'bob' "
+            "-Password (ConvertTo-SecureString 's3cret' ...)")
+        with self._prompts(), \
+             patch.object(users_groups.messagebox, "askyesno",
+                          return_value=True), \
+             patch.object(users_groups.widgets, "confirm",
+                          return_value=True), \
+             patch.object(users_groups.audit, "record") as fake_record, \
+             patch.object(users_groups.runner, "run_powershell_checked",
+                          side_effect=error):
+            self.frame._add_user()
+            work = self.fake_task.call_args.kwargs["work"]
+            with self.assertRaises(RuntimeError):
+                work()
+        fake_record.assert_called_once()
+        args = fake_record.call_args.args
+        self.assertEqual(args[:3], ("user_add", "bob", "failed"))
+        seen = " ".join(str(a) for a in args) + " " + " ".join(
+            str(v) for v in fake_record.call_args.kwargs.values())
+        self.assertNotIn("s3cret", seen)
 
 
 if __name__ == "__main__":

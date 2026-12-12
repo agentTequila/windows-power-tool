@@ -8,7 +8,7 @@ from functools import partial
 from pathlib import Path
 from tkinter import filedialog, ttk
 
-from power_tool.core import runner, tasks, theme, widgets
+from power_tool.core import audit, runner, tasks, theme, widgets
 
 UNINSTALL_PATH = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
 
@@ -235,6 +235,26 @@ def _delete_findings(selected: list[dict]) -> tuple[int, int, int]:
     return removed, freed, skipped
 
 
+def _delete_findings_audited(selected: list[dict]) -> tuple[int, int, int]:
+    """_delete_findings plus one audit entry carrying the outcome counts."""
+    try:
+        result = _delete_findings(selected)
+    except BaseException as exc:
+        try:
+            audit.record("leftover_remove", f"{len(selected)} items",
+                         "failed", exc)
+        except BaseException:
+            pass
+        raise
+    removed, _freed, skipped = result
+    try:
+        audit.record("leftover_remove", f"{len(selected)} items", "ok",
+                     f"{removed} removed, {skipped} skipped")
+    except BaseException:
+        pass
+    return result
+
+
 def format_size(size_kb) -> str:
     try:
         kb = int(size_kb or 0)
@@ -409,6 +429,7 @@ class InstalledAppsFrame(ttk.Frame):
         except OSError as exc:
             self.status.set_error(f"Could not start uninstaller: {exc}")
             return
+        audit.record("app_uninstall", app["name"], "ok")
         self.status.set_success(
             f"Uninstaller started for {app['name']}. Follow its prompts.")
         if widgets.confirm(self, "Scan leftovers",
@@ -475,7 +496,7 @@ class InstalledAppsFrame(ttk.Frame):
         self._set_busy(True)
         self.status.set_working("Removing selected leftovers...")
         tasks.BackgroundTask(
-            self, work=partial(_delete_findings, selected),
+            self, work=partial(_delete_findings_audited, selected),
             on_done=self._on_remove_done,
             on_error=self._remove_error).start()
 
