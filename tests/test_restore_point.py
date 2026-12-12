@@ -146,15 +146,21 @@ class RestorePointFrameTests(unittest.TestCase):
         self.assertIn("Cancelled", self.frame.status.text())
 
     def test_create_confirmed_starts_task_with_script(self):
-        with patch.object(restore_point.widgets, "confirm",
+        with patch.object(restore_point.audit, "record") as fake_record, \
+             patch.object(restore_point.runner,
+                          "run_powershell_checked") as fake_run, \
+             patch.object(restore_point, "timestamped_description",
+                          return_value="WPT 2026-01-01 00:00:00"), \
+             patch.object(restore_point.widgets, "confirm",
                           return_value=True):
             self.frame._create()
-        work = self.fake_task.call_args.kwargs["work"]
-        self.assertTrue(
-            work.args[0].startswith(
-                "Checkpoint-Computer -Description 'WPT "))
-        self.assertIn("-RestorePointType 'MODIFY_SETTINGS'", work.args[0])
-        self.assertEqual(work.args[1], 300)
+            work = self.fake_task.call_args.kwargs["work"]
+            work()
+        fake_run.assert_called_once_with(
+            "Checkpoint-Computer -Description 'WPT 2026-01-01 00:00:00'"
+            " -RestorePointType 'MODIFY_SETTINGS'", 300)
+        fake_record.assert_called_once_with(
+            "restore_point_create", "WPT 2026-01-01 00:00:00", "ok")
 
     def test_action_done_reports_and_refreshes(self):
         with patch.object(restore_point.widgets, "confirm",
@@ -181,6 +187,42 @@ class RestorePointFrameTests(unittest.TestCase):
         self._load()
         self.assertEqual(self.frame.status.text(),
                          "2 restore points.")
+
+    def test_create_records_audit_failed(self):
+        error = RuntimeError("rate limit reached")
+        with patch.object(restore_point.audit, "record") as fake_record, \
+             patch.object(restore_point.runner, "run_powershell_checked",
+                          side_effect=error), \
+             patch.object(restore_point, "timestamped_description",
+                          return_value="WPT 2026-01-01 00:00:00"), \
+             patch.object(restore_point.widgets, "confirm",
+                          return_value=True):
+            self.frame._create()
+            work = self.fake_task.call_args.kwargs["work"]
+            with self.assertRaises(RuntimeError):
+                work()
+        fake_record.assert_called_once_with(
+            "restore_point_create", "WPT 2026-01-01 00:00:00",
+            "failed", error)
+
+    def test_create_guard_refused_records_nothing(self):
+        with patch.object(restore_point.audit, "record") as fake_record, \
+             patch.object(restore_point.widgets, "guard_admin",
+                          REAL_GUARD_ADMIN), \
+             patch("power_tool.core.admin.is_admin", return_value=False), \
+             patch.object(restore_point.widgets, "confirm",
+                          return_value=True):
+            self.frame._create()
+        self.fake_task.assert_not_called()
+        fake_record.assert_not_called()
+
+    def test_create_cancelled_confirm_records_nothing(self):
+        with patch.object(restore_point.audit, "record") as fake_record, \
+             patch.object(restore_point.widgets, "confirm",
+                          return_value=False):
+            self.frame._create()
+        self.fake_task.assert_not_called()
+        fake_record.assert_not_called()
 
 
 if __name__ == "__main__":

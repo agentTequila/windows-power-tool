@@ -138,42 +138,67 @@ class ServicesFrameTests(unittest.TestCase):
     def test_start_confirmed_starts_task_with_script(self):
         self._load()
         self.frame._tree.selection_set("0")
-        with patch.object(services.widgets, "confirm",
+        with patch.object(services.audit, "record") as fake_record, \
+             patch.object(services.runner,
+                          "run_powershell_checked") as fake_run, \
+             patch.object(services.widgets, "confirm",
                           return_value=True):
             self.frame._start()
-        work = self.fake_task.call_args.kwargs["work"]
-        self.assertEqual(work.args[0], "Start-Service -Name 'Spooler'")
+            work = self.fake_task.call_args.kwargs["work"]
+            work()
+        fake_run.assert_called_once_with(
+            "Start-Service -Name 'Spooler'", 60)
+        fake_record.assert_called_once_with(
+            "service_start", "Spooler", "ok")
 
     def test_stop_confirmed_starts_task_with_script(self):
         self._load()
         self.frame._tree.selection_set("0")
-        with patch.object(services.widgets, "confirm",
+        with patch.object(services.audit, "record") as fake_record, \
+             patch.object(services.runner,
+                          "run_powershell_checked") as fake_run, \
+             patch.object(services.widgets, "confirm",
                           return_value=True):
             self.frame._stop()
-        work = self.fake_task.call_args.kwargs["work"]
-        self.assertEqual(work.args[0], "Stop-Service -Name 'Spooler'")
+            work = self.fake_task.call_args.kwargs["work"]
+            work()
+        fake_run.assert_called_once_with(
+            "Stop-Service -Name 'Spooler'", 60)
+        fake_record.assert_called_once_with(
+            "service_stop", "Spooler", "ok")
 
     def test_restart_confirmed_starts_task_with_script(self):
         self._load()
         self.frame._tree.selection_set("1")
-        with patch.object(services.widgets, "confirm",
+        with patch.object(services.audit, "record") as fake_record, \
+             patch.object(services.runner,
+                          "run_powershell_checked") as fake_run, \
+             patch.object(services.widgets, "confirm",
                           return_value=True):
             self.frame._restart()
-        work = self.fake_task.call_args.kwargs["work"]
-        self.assertEqual(work.args[0],
-                         "Restart-Service -Name 'wuauserv'")
+            work = self.fake_task.call_args.kwargs["work"]
+            work()
+        fake_run.assert_called_once_with(
+            "Restart-Service -Name 'wuauserv'", 60)
+        fake_record.assert_called_once_with(
+            "service_restart", "wuauserv", "ok")
 
     def test_apply_startup_confirmed_starts_task(self):
         self._load()
         self.frame._tree.selection_set("1")
         self.frame._startup_combo.set("Disabled")
-        with patch.object(services.widgets, "confirm",
+        with patch.object(services.audit, "record") as fake_record, \
+             patch.object(services.runner,
+                          "run_powershell_checked") as fake_run, \
+             patch.object(services.widgets, "confirm",
                           return_value=True):
             self.frame._apply_startup()
-        work = self.fake_task.call_args.kwargs["work"]
-        self.assertEqual(
-            work.args[0],
-            "Set-Service -Name 'wuauserv' -StartupType Disabled")
+            work = self.fake_task.call_args.kwargs["work"]
+            work()
+        fake_run.assert_called_once_with(
+            "Set-Service -Name 'wuauserv' -StartupType Disabled", 60)
+        fake_record.assert_called_once_with(
+            "service_change_startup_type", "wuauserv", "ok")
 
     def test_action_done_reports_and_refreshes(self):
         self._load()
@@ -237,6 +262,44 @@ class ServicesFrameTests(unittest.TestCase):
         self.fake_task.assert_not_called()
         self.assertIn("Run as administrator required",
                       self.frame.status.text())
+
+    def test_stop_records_audit_failed(self):
+        self._load()
+        self.frame._tree.selection_set("0")
+        error = RuntimeError("Cannot open service")
+        with patch.object(services.audit, "record") as fake_record, \
+             patch.object(services.runner, "run_powershell_checked",
+                          side_effect=error), \
+             patch.object(services.widgets, "confirm",
+                          return_value=True):
+            self.frame._stop()
+            work = self.fake_task.call_args.kwargs["work"]
+            with self.assertRaises(RuntimeError):
+                work()
+        fake_record.assert_called_once_with(
+            "service_stop", "Spooler", "failed", error)
+
+    def test_guard_refused_records_nothing(self):
+        self._load()
+        self.frame._tree.selection_set("0")
+        with patch.object(services.audit, "record") as fake_record, \
+             patch.object(services.widgets, "guard_admin",
+                          REAL_GUARD_ADMIN), \
+             patch("power_tool.core.admin.is_admin", return_value=False), \
+             patch.object(services.widgets, "confirm", return_value=True):
+            self.frame._stop()
+        self.fake_task.assert_not_called()
+        fake_record.assert_not_called()
+
+    def test_cancelled_confirm_records_nothing(self):
+        self._load()
+        self.frame._tree.selection_set("0")
+        with patch.object(services.audit, "record") as fake_record, \
+             patch.object(services.widgets, "confirm",
+                          return_value=False):
+            self.frame._stop()
+        self.fake_task.assert_not_called()
+        fake_record.assert_not_called()
 
 
 if __name__ == "__main__":

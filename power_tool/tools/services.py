@@ -3,7 +3,7 @@ import tkinter as tk
 from functools import partial
 from tkinter import ttk
 
-from power_tool.core import runner, tasks, widgets
+from power_tool.core import audit, runner, tasks, widgets
 
 LIST_SCRIPT = r"""
 $items = @(Get-Service | ForEach-Object {
@@ -203,7 +203,10 @@ class ServicesFrame(ttk.Frame):
         self._set_busy(True)
         self.status.set_working(f"{action_title}...")
         tasks.BackgroundTask(
-            self, work=partial(runner.run_powershell_checked, script, 60),
+            self,
+            work=audit.audited(
+                f"service_{action_title.lower().replace(' ', '_')}", name,
+                partial(runner.run_powershell_checked, script, 60)),
             on_done=lambda _: self._action_done(success),
             on_error=self._action_error).start()
 

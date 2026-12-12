@@ -141,11 +141,18 @@ class ProcessesFrameTests(unittest.TestCase):
     def test_end_confirmed_starts_task_with_script(self):
         self._load()
         self.frame._tree.selection_set("0")
-        with patch.object(processes.widgets, "confirm",
+        with patch.object(processes.audit, "record") as fake_record, \
+             patch.object(processes.runner,
+                          "run_powershell_checked") as fake_run, \
+             patch.object(processes.widgets, "confirm",
                           return_value=True):
             self.frame._end_process()
-        work = self.fake_task.call_args.kwargs["work"]
-        self.assertEqual(work.args[0], "Stop-Process -Id 100 -Force")
+            work = self.fake_task.call_args.kwargs["work"]
+            work()
+        fake_run.assert_called_once_with(
+            "Stop-Process -Id 100 -Force", 60)
+        fake_record.assert_called_once_with(
+            "process_end", "chrome (100)", "ok")
 
     def test_action_done_reports_and_refreshes(self):
         self._load()
@@ -209,6 +216,44 @@ class ProcessesFrameTests(unittest.TestCase):
         self.fake_task.assert_not_called()
         self.assertIn("Run as administrator required",
                       self.frame.status.text())
+
+    def test_end_records_audit_failed(self):
+        self._load()
+        self.frame._tree.selection_set("0")
+        error = RuntimeError("Access is denied")
+        with patch.object(processes.audit, "record") as fake_record, \
+             patch.object(processes.runner, "run_powershell_checked",
+                          side_effect=error), \
+             patch.object(processes.widgets, "confirm",
+                          return_value=True):
+            self.frame._end_process()
+            work = self.fake_task.call_args.kwargs["work"]
+            with self.assertRaises(RuntimeError):
+                work()
+        fake_record.assert_called_once_with(
+            "process_end", "chrome (100)", "failed", error)
+
+    def test_guard_refused_records_nothing(self):
+        self._load()
+        self.frame._tree.selection_set("0")
+        with patch.object(processes.audit, "record") as fake_record, \
+             patch.object(processes.widgets, "guard_admin",
+                          REAL_GUARD_ADMIN), \
+             patch("power_tool.core.admin.is_admin", return_value=False), \
+             patch.object(processes.widgets, "confirm", return_value=True):
+            self.frame._end_process()
+        self.fake_task.assert_not_called()
+        fake_record.assert_not_called()
+
+    def test_cancelled_confirm_records_nothing(self):
+        self._load()
+        self.frame._tree.selection_set("0")
+        with patch.object(processes.audit, "record") as fake_record, \
+             patch.object(processes.widgets, "confirm",
+                          return_value=False):
+            self.frame._end_process()
+        self.fake_task.assert_not_called()
+        fake_record.assert_not_called()
 
 
 if __name__ == "__main__":

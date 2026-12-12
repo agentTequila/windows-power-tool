@@ -3,7 +3,7 @@ from datetime import datetime
 from functools import partial
 from tkinter import ttk
 
-from power_tool.core import runner, tasks, widgets
+from power_tool.core import audit, runner, tasks, widgets
 
 LIST_SCRIPT = r"""
 $items = @(Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object SequenceNumber -Descending | ForEach-Object {
@@ -151,11 +151,14 @@ class RestorePointFrame(ttk.Frame):
                 "a minute."):
             self.status.set_idle("Cancelled.")
             return
-        script = create_script(timestamped_description())
+        description = timestamped_description()
+        script = create_script(description)
         self._set_busy(True)
         self.status.set_working("Creating restore point...")
         tasks.BackgroundTask(
-            self, work=partial(runner.run_powershell_checked, script, 300),
+            self, work=audit.audited(
+                "restore_point_create", description,
+                partial(runner.run_powershell_checked, script, 300)),
             on_done=lambda _: self._action_done("Restore point created."),
             on_error=self._action_error).start()
 

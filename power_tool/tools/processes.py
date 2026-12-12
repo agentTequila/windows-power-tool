@@ -3,7 +3,7 @@ import tkinter as tk
 from functools import partial
 from tkinter import ttk
 
-from power_tool.core import runner, tasks, widgets
+from power_tool.core import audit, runner, tasks, widgets
 
 LIST_SCRIPT = r"""
 $items = @(Get-Process | ForEach-Object {
@@ -183,10 +183,14 @@ class ProcessesFrame(ttk.Frame):
         except (TypeError, ValueError):
             self.status.set_error(f"Invalid PID: {pid}")
             return
+        name = str(self._visible[int(self._tree.selection()[0])]
+                   .get("name", ""))
         self._set_busy(True)
         self.status.set_working(f"Ending process {pid}...")
         tasks.BackgroundTask(
-            self, work=partial(runner.run_powershell_checked, script, 60),
+            self, work=audit.audited(
+                "process_end", f"{name} ({pid})",
+                partial(runner.run_powershell_checked, script, 60)),
             on_done=lambda _: self._action_done(f"Process {pid} ended."),
             on_error=self._action_error).start()
 
