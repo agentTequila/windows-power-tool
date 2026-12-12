@@ -1,7 +1,7 @@
 import winreg
 from tkinter import ttk
 
-from power_tool.core import widgets
+from power_tool.core import audit, widgets
 
 # Removable Disks class (GUID_DEVCLASS_DISKDRIVE): the policy that covers
 # USB mass-storage volumes without touching keyboards, mice or printers.
@@ -190,12 +190,15 @@ class UsbGuardFrame(ttk.Frame):
     def _set(self, blocked: bool) -> None:
         if not widgets.guard_admin(self.status):
             return
+        target = "USB storage blocked" if blocked else "USB storage allowed"
         try:
             set_blocked(blocked)
         except OSError as exc:
+            audit.record("usb_policy_apply", target, "failed", str(exc))
             self.status.set_error(f"Registry write failed: {exc}")
             self.refresh(silent=True)
             return
+        audit.record("usb_policy_apply", target, "ok")
         state = self.refresh(silent=True)
         if blocked and state == STATE_BLOCKED:
             self.status.set_success(

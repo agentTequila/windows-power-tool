@@ -6,13 +6,22 @@ import tkinter as tk
 from functools import partial
 from tkinter import ttk
 
-from power_tool.core import runner, tasks, theme, widgets
+from power_tool.core import audit, runner, tasks, theme, widgets
 
 ACTIONS = {
     "Flush DNS": [["ipconfig", "/flushdns"]],
     "Release IP": [["ipconfig", "/release"]],
     "Renew IP": [["ipconfig", "/renew"]],
     "Release + Renew": [["ipconfig", "/release"], ["ipconfig", "/renew"]],
+}
+
+# Audit action for each state-changing button; ping and config reads are
+# read-only and never audited.
+ACTION_AUDIT = {
+    "Flush DNS": "network_flush_dns",
+    "Release IP": "network_release_ip",
+    "Renew IP": "network_renew_ip",
+    "Release + Renew": "network_release_and_renew",
 }
 
 
@@ -357,7 +366,8 @@ class NetworkFrame(ttk.Frame):
         self._set_busy(True)
         self.status.set_working("Applying IP configuration...")
         tasks.BackgroundTask(
-            self, work=partial(run_commands, commands),
+            self, work=audit.audited(
+                "ip_config_apply", adapter, partial(run_commands, commands)),
             on_done=self._apply_done, on_error=self._error).start()
 
     def _apply_done(self, text: str) -> None:
@@ -399,13 +409,17 @@ class NetworkFrame(ttk.Frame):
         self._output.see("end")
         self._output.configure(state="disabled")
 
-    def _run(self, commands: list[list[str]], working: str) -> None:
+    def _run(self, commands: list[list[str]], working: str,
+             audit_action: str = "", audit_target: str = "") -> None:
         if not widgets.guard_admin(self.status):
             return
+        work = partial(run_commands, commands)
+        if audit_action:
+            work = audit.audited(audit_action, audit_target, work)
         self._set_busy(True)
         self.status.set_working(working)
         tasks.BackgroundTask(
-            self, work=partial(run_commands, commands),
+            self, work=work,
             on_done=self._done, on_error=self._error).start()
 
     def _action(self, name: str) -> None:
@@ -414,7 +428,9 @@ class NetworkFrame(ttk.Frame):
         except KeyError:
             self.status.set_error(f"Unknown action: {name}")
             return
-        self._run(commands, f"Running {name}...")
+        audit_action = ACTION_AUDIT.get(name, "")
+        self._run(commands, f"Running {name}...", audit_action,
+                  "all adapters")
 
     def _append_ping(self, text: str) -> None:
         self._ping_output.configure(state="normal")

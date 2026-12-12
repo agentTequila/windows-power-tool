@@ -314,6 +314,9 @@ class SpaceAnalyzerFrameTests(unittest.TestCase):
                               return_value=(False, 0))
         self.fake_remove = remove.start()
         self.addCleanup(remove.stop)
+        record = patch.object(space_analyzer.audit, "record")
+        self.fake_record = record.start()
+        self.addCleanup(record.stop)
         # Every frame after-ticker is captured, never scheduled: tests
         # drive tickers by hand and never pump the event loop (a
         # root.update() would drain stale ``after`` callbacks left by
@@ -615,6 +618,7 @@ class SpaceAnalyzerFrameTests(unittest.TestCase):
         fake_confirm.assert_not_called()
         self.fake_task.assert_not_called()
         self.fake_remove.assert_not_called()
+        self.fake_record.assert_not_called()
         self.assertIn("Run as administrator required",
                       self.frame.status.text())
         self.assertEqual(str(self.frame.status._label.cget("style")),
@@ -629,6 +633,7 @@ class SpaceAnalyzerFrameTests(unittest.TestCase):
         self.fake_guard.assert_called_once()
         self.fake_task.assert_not_called()
         self.fake_remove.assert_not_called()
+        self.fake_record.assert_not_called()
         self.assertIn("Cancelled", self.frame.status.text())
         # the selection survives so the user can try again
         self.assertEqual(str(self.frame._clean_button.cget("state")),
@@ -680,6 +685,8 @@ class SpaceAnalyzerFrameTests(unittest.TestCase):
         # the worker deletes each path through speedup.remove_target
         self.fake_remove.side_effect = [(True, 100), (False, 0)]
         kwargs["work"]()
+        self.fake_record.assert_called_once_with(
+            "space_clean", "2 items", "ok")
         progress = self.frame._clean_progress
         self.assertEqual(progress.total, 2)
         self.assertEqual([call.args[0] for call in
@@ -710,6 +717,21 @@ class SpaceAnalyzerFrameTests(unittest.TestCase):
         self.fake_after.reset_mock()
         self.frame._clean_tick()
         self.fake_after.assert_not_called()
+
+    def test_clean_failure_records_audit_failed(self):
+        iids = self._scanned()
+        self._select(self.frame._folders_tree, [iids["Games"]])
+        with patch.object(space_analyzer.widgets, "confirm",
+                          return_value=True):
+            self.frame._clean()
+        kwargs = self.fake_task.call_args.kwargs
+        error = RuntimeError("disk on fire")
+        with patch.object(space_analyzer, "clean_paths",
+                          side_effect=error):
+            with self.assertRaises(RuntimeError):
+                kwargs["work"]()
+        self.fake_record.assert_called_once_with(
+            "space_clean", "1 items", "failed", error)
 
     def test_clean_error_reenables(self):
         iids = self._scanned()

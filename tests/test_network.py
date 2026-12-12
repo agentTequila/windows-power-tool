@@ -314,8 +314,16 @@ class NetworkFrameTests(unittest.TestCase):
         self.assertEqual(str(self.frame._ping_button.cget("state")),
                          "disabled")
         self.assertIn("Running", self.frame.status.text())
-        self.assertEqual(kwargs["work"].args[0],
-                         [["ipconfig", "/flushdns"]])
+        # the audited work runs flushdns through the runner, then audits
+        with patch.object(network.audit, "record") as fake_record, \
+             patch.object(network, "runner") as fake_runner:
+            fake_runner.run.return_value = runner.Result(
+                0, "Flushed the DNS", "")
+            kwargs["work"]()
+        fake_runner.run.assert_called_once_with(
+            ["ipconfig", "/flushdns"], timeout=60)
+        fake_record.assert_called_once_with(
+            "network_flush_dns", "all adapters", "ok")
         kwargs["on_done"]("$ ipconfig /flushdns\nFlushed the DNS")
         self.assertEqual(
             str(self.frame._action_buttons["Flush DNS"].cget("state")),
@@ -324,6 +332,20 @@ class NetworkFrameTests(unittest.TestCase):
         self.assertIn("Flushed the DNS",
                       self.frame._output.get("1.0", "end"))
         self.assertIn("Done", self.frame.status.text())
+
+    @patch.object(network.tasks, "BackgroundTask")
+    def test_action_failure_records_audit_failed(self, fake_task):
+        self.frame._action("Flush DNS")
+        kwargs = fake_task.call_args.kwargs
+        with patch.object(network.audit, "record") as fake_record, \
+             patch.object(network, "runner") as fake_runner:
+            fake_runner.run.return_value = runner.Result(
+                1, "", "Access is denied")
+            with self.assertRaises(RuntimeError) as ctx:
+                kwargs["work"]()
+        fake_record.assert_called_once_with(
+            "network_flush_dns", "all adapters", "failed", ctx.exception)
+        self.assertIn("Access is denied", str(ctx.exception))
 
     @patch.object(network.tasks, "BackgroundTask")
     def test_on_error_reenables_and_reports(self, fake_task):
@@ -417,13 +439,32 @@ class NetworkFrameTests(unittest.TestCase):
 
     @patch.object(network.tasks, "BackgroundTask")
     def test_action_guarded_requires_admin(self, fake_task):
-        with patch.object(network.widgets, "guard_admin",
+        with patch.object(network.audit, "record") as fake_record, \
+             patch.object(network.widgets, "guard_admin",
                           REAL_GUARD_ADMIN), \
              patch("power_tool.core.admin.is_admin", return_value=False):
             self.frame._action("Flush DNS")
         fake_task.assert_not_called()
+        fake_record.assert_not_called()
         self.assertIn("Run as administrator required",
                       self.frame.status.text())
+
+    def test_ping_path_records_nothing(self):
+        # the live ping is read-only: it must never write an audit entry
+        with patch.object(network.audit, "record") as fake_record:
+            with patch.object(network.threading, "Thread") as fake_thread:
+                self.frame._ping_entry.insert(0, "8.8.8.8")
+                self.frame._start_ping()
+            fake_thread.return_value.start.assert_called_once()
+            fake_record.assert_not_called()
+            with patch.object(network, "runner") as fake_runner:
+                fake_runner.run.return_value = runner.Result(
+                    0, "Reply from 8.8.8.8: bytes=32", "")
+                events = []
+                network.run_ping_session("8.8.8.8", threading.Event(),
+                                         events.append, count=1, interval=0)
+            self.assertTrue(events)
+            fake_record.assert_not_called()
 
     def _static_entries(self):
         return [self.frame._ip_entry, self.frame._mask_entry,
@@ -486,45 +527,72 @@ class NetworkFrameTests(unittest.TestCase):
     @patch.object(network.tasks, "BackgroundTask")
     def test_apply_guarded_then_confirmed_before_running(self, fake_task):
         self.frame._adapters_loaded(["Ethernet"])
-        # Phase 1: not admin -> guard blocks before confirm is even asked.
-        with patch.object(network.widgets, "guard_admin",
-                          REAL_GUARD_ADMIN), \
-             patch("power_tool.core.admin.is_admin", return_value=False), \
-             patch.object(network.widgets,
-                          "confirm", return_value=True) as fake_confirm:
+        with patch.object(network.audit, "record") as fake_record:
+            # Phase 1: not admin -> guard blocks before confirm is even asked.
+            with patch.object(network.widgets, "guard_admin",
+                              REAL_GUARD_ADMIN), \
+                 patch("power_tool.core.admin.is_admin", return_value=False), \
+                 patch.object(network.widgets,
+                              "confirm", return_value=True) as fake_confirm:
+                self.frame._apply()
+            fake_task.assert_not_called()
+            fake_confirm.assert_not_called()
+            fake_record.assert_not_called()
+            self.assertIn("Run as administrator required",
+                          self.frame.status.text())
+            # Phase 2: admin, but confirmation declined -> no task.
+            with patch.object(network.widgets, "guard_admin",
+                              return_value=True), \
+                 patch.object(network.widgets, "confirm", return_value=False):
+                self.frame._apply()
+            fake_task.assert_not_called()
+            fake_record.assert_not_called()
+            self.assertIn("Cancelled", self.frame.status.text())
+            # Phase 3: admin + confirm -> task starts with the dhcp commands.
+            with patch.object(network.widgets, "guard_admin",
+                              return_value=True), \
+                 patch.object(network.widgets,
+                              "confirm", return_value=True) as fake_confirm, \
+                 patch.object(network, "runner") as fake_runner:
+                fake_runner.run.return_value = runner.Result(0, "Ok.", "")
+                self.frame._apply()
+                kwargs = fake_task.call_args.kwargs
+                kwargs["work"]()
+                # assert through the mocked runner: the work ran both
+                # dhcp commands for the selected adapter
+                self.assertEqual(
+                    [call.args[0] for call in
+                     fake_runner.run.call_args_list],
+                    network.dhcp_commands("Ethernet"))
+                fake_record.assert_called_once_with(
+                    "ip_config_apply", "Ethernet", "ok")
+            message = fake_confirm.call_args.args[2]
+            self.assertIn("netsh interface ipv4 set address name=Ethernet dhcp",
+                          message)
+            self.assertIn("netsh interface ipv4 set dns name=Ethernet dhcp",
+                          message)
+            self.assertEqual(
+                str(self.frame._apply_button.cget("state")), "disabled")
+            kwargs["on_done"]("$ netsh ...\nOk.")
+            self.assertEqual(str(self.frame._apply_button.cget("state")),
+                             "normal")
+            self.assertIn("IP configuration applied.",
+                          self.frame.status.text())
+
+    @patch.object(network.tasks, "BackgroundTask")
+    def test_apply_failure_records_audit_failed(self, fake_task):
+        self.frame._adapters_loaded(["Ethernet"])
+        with patch.object(network.audit, "record") as fake_record, \
+             patch.object(network, "runner") as fake_runner, \
+             patch.object(network.widgets, "confirm", return_value=True):
+            fake_runner.run.return_value = runner.Result(
+                1, "", "Access is denied")
             self.frame._apply()
-        fake_task.assert_not_called()
-        fake_confirm.assert_not_called()
-        self.assertIn("Run as administrator required",
-                      self.frame.status.text())
-        # Phase 2: admin, but confirmation declined -> no task.
-        with patch.object(network.widgets, "guard_admin",
-                          return_value=True), \
-             patch.object(network.widgets, "confirm", return_value=False):
-            self.frame._apply()
-        fake_task.assert_not_called()
-        self.assertIn("Cancelled", self.frame.status.text())
-        # Phase 3: admin + confirm -> task starts with the dhcp commands.
-        with patch.object(network.widgets, "guard_admin",
-                          return_value=True), \
-             patch.object(network.widgets,
-                          "confirm", return_value=True) as fake_confirm:
-            self.frame._apply()
-        kwargs = fake_task.call_args.kwargs
-        self.assertEqual(kwargs["work"].args[0],
-                         network.dhcp_commands("Ethernet"))
-        message = fake_confirm.call_args.args[2]
-        self.assertIn("netsh interface ipv4 set address name=Ethernet dhcp",
-                      message)
-        self.assertIn("netsh interface ipv4 set dns name=Ethernet dhcp",
-                      message)
-        self.assertEqual(
-            str(self.frame._apply_button.cget("state")), "disabled")
-        kwargs["on_done"]("$ netsh ...\nOk.")
-        self.assertEqual(str(self.frame._apply_button.cget("state")),
-                         "normal")
-        self.assertIn("IP configuration applied.",
-                      self.frame.status.text())
+            kwargs = fake_task.call_args.kwargs
+            with self.assertRaises(RuntimeError) as ctx:
+                kwargs["work"]()
+        fake_record.assert_called_once_with(
+            "ip_config_apply", "Ethernet", "failed", ctx.exception)
 
     @patch.object(network.tasks, "BackgroundTask")
     def test_refresh_populates_adapter_combo(self, fake_task):

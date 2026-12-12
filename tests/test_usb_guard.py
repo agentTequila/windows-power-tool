@@ -162,6 +162,11 @@ class UsbGuardFrameTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.root.destroy()
 
+    def setUp(self):
+        record = patch.object(usb_guard.audit, "record")
+        self.fake_record = record.start()
+        self.addCleanup(record.stop)
+
     def _frame(self, state=usb_guard.STATE_ALLOWED):
         with patch.object(usb_guard, "read_state", return_value=state):
             frame = usb_guard.UsbGuardFrame(self.root)
@@ -211,6 +216,8 @@ class UsbGuardFrameTests(unittest.TestCase):
                           return_value=usb_guard.STATE_BLOCKED):
             frame._block()
         fake_set.assert_called_once_with(True)
+        self.fake_record.assert_called_once_with(
+            "usb_policy_apply", "USB storage blocked", "ok")
         self.assertIn("Reconnect the drive", frame.status.text())
         self.assertIn("restart", frame.status.text().lower())
 
@@ -223,6 +230,8 @@ class UsbGuardFrameTests(unittest.TestCase):
                           return_value=usb_guard.STATE_ALLOWED):
             frame._unblock()
         fake_set.assert_called_once_with(False)
+        self.fake_record.assert_called_once_with(
+            "usb_policy_apply", "USB storage allowed", "ok")
         self.assertIn("Reconnect the drive", frame.status.text())
         self.assertIn("restart", frame.status.text().lower())
 
@@ -232,6 +241,7 @@ class UsbGuardFrameTests(unittest.TestCase):
              patch.object(usb_guard, "set_blocked") as fake_set:
             frame._block()
         fake_set.assert_not_called()
+        self.fake_record.assert_not_called()
         self.assertIn("administrator", frame.status.text().lower())
 
     def test_registry_failure_surfaces_in_the_status_pane(self):
@@ -243,6 +253,8 @@ class UsbGuardFrameTests(unittest.TestCase):
              patch.object(usb_guard, "read_state",
                           return_value=usb_guard.STATE_ALLOWED):
             frame._block()
+        self.fake_record.assert_called_once_with(
+            "usb_policy_apply", "USB storage blocked", "failed", "denied")
         self.assertIn("Registry write failed", frame.status.text())
         self.assertIn("denied", frame.status.text())
         self.assertEqual(str(frame.status._label.cget("style")),

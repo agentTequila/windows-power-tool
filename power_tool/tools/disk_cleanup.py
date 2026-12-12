@@ -1,7 +1,7 @@
 import json
 from tkinter import ttk
 
-from power_tool.core import runner, tasks, widgets
+from power_tool.core import audit, runner, tasks, widgets
 
 DRIVES_SCRIPT = r"""
 $items = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2 or DriveType=3' | ForEach-Object {
@@ -155,6 +155,7 @@ class DiskCleanupFrame(ttk.Frame):
         except OSError as exc:
             self.status.set_error(f"Could not start Disk Cleanup: {exc}")
             return
+        audit.record("disk_cleanup_open", "cleanmgr", "ok")
         self.status.set_success("Disk Cleanup opened.")
 
 

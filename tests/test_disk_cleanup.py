@@ -107,6 +107,9 @@ class DiskCleanupFrameTests(unittest.TestCase):
                              return_value=True)
         guard.start()
         self.addCleanup(guard.stop)
+        record = patch.object(disk_cleanup.audit, "record")
+        self.fake_record = record.start()
+        self.addCleanup(record.stop)
         self.frame = disk_cleanup.DiskCleanupFrame(self.root)
         self.fake_task.reset_mock()
 
@@ -151,6 +154,7 @@ class DiskCleanupFrameTests(unittest.TestCase):
              patch.object(disk_cleanup.runner, "start_detached") as fake_det:
             self.frame._run_cleanup()
         fake_det.assert_not_called()
+        self.fake_record.assert_not_called()
         self.assertIn("Run as administrator required",
                       self.frame.status.text())
 
@@ -160,6 +164,7 @@ class DiskCleanupFrameTests(unittest.TestCase):
              patch.object(disk_cleanup.runner, "start_detached") as fake_det:
             self.frame._run_cleanup()
         fake_det.assert_not_called()
+        self.fake_record.assert_not_called()
         self.assertIn("Cancelled", self.frame.status.text())
 
     def test_cleanup_confirmed_launches_cleanmgr(self):
@@ -168,6 +173,8 @@ class DiskCleanupFrameTests(unittest.TestCase):
              patch.object(disk_cleanup.runner, "start_detached") as fake_det:
             self.frame._run_cleanup()
         fake_det.assert_called_once_with(["cleanmgr"])
+        self.fake_record.assert_called_once_with(
+            "disk_cleanup_open", "cleanmgr", "ok")
         self.assertIn("Disk Cleanup opened", self.frame.status.text())
 
     def test_cleanup_launch_failure_reports_error(self):
@@ -176,6 +183,8 @@ class DiskCleanupFrameTests(unittest.TestCase):
              patch.object(disk_cleanup.runner, "start_detached",
                           side_effect=FileNotFoundError("gone")):
             self.frame._run_cleanup()
+        # launch failed: the status pane carries the error, no audit entry
+        self.fake_record.assert_not_called()
         self.assertIn("Could not start Disk Cleanup",
                       self.frame.status.text())
         self.assertEqual(str(self.frame.status._label.cget("style")),

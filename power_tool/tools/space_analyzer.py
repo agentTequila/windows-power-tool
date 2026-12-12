@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from tkinter import ttk
 
-from power_tool.core import tasks, widgets
+from power_tool.core import audit, tasks, widgets
 from power_tool.tools import disk_cleanup
 from power_tool.tools.speedup import remove_target
 
@@ -634,8 +634,10 @@ class SpaceAnalyzerFrame(ttk.Frame):
         self.after(200, self._clean_tick)
         tasks.BackgroundTask(
             self,
-            work=lambda: clean_paths([path for path, _ in allowed],
-                                     self._clean_progress),
+            work=audit.audited(
+                "space_clean", f"{len(allowed)} items",
+                lambda: clean_paths([path for path, _ in allowed],
+                                    self._clean_progress)),
             on_done=self._clean_done,
             on_error=self._clean_error).start()
 
