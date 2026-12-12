@@ -94,6 +94,10 @@ Output lands in `dist\WindowsPowerTool.exe` (onefile, no console, asks for admin
 - USB Guard writes the Removable Disks policy. Reconnect the drive after blocking or allowing; if Windows still enforces the old state, restart. It works on Pro, Enterprise and Education; Windows Home does not expose that policy.
 - The IP Scanner only reads: one ping per address, the local ARP table, and TCP connection attempts. It never changes a host.
 
+## Audit log
+
+Anything that changes the machine gets written down: one JSON line per action in `%LOCALAPPDATA%\WindowsPowerTool\logs\audit.log` with the time, the user, what ran, what it touched and whether it worked. Read-only work never appears there, so a scan or a ping leaves no trace. The file rotates at 5 MB and keeps two older copies. Logging failures are ignored on purpose: a full disk must never stop a cleanup halfway.
+
 ## Scope
 
 This is a hands-on toolbox for one machine at a time, not fleet management. It has no agent, no central server, no remote deployment, and no policies of its own — for managing many PCs, pair it with Group Policy, Intune or an RMM instead. It also doesn't try to replace Windows' own tools: where Windows already does a job well (Disk Cleanup, Restore Point, activation), it opens or reports on the official thing rather than reimplementing it.
