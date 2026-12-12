@@ -5,7 +5,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
-from power_tool.core import runner, theme, widgets
+from power_tool.core import audit, runner, theme, widgets
 
 MODES = {
     "powershell": ["powershell.exe", "-NoLogo", "-NonInteractive", "-Command"],
@@ -102,6 +102,7 @@ class ConsoleFrame(ttk.Frame):
         self._proc = None
         self._pid = None
         self._running = False
+        self._last_command = ""
         self._history: list[str] = []
         self._history_index = 0
 
@@ -169,6 +170,7 @@ class ConsoleFrame(ttk.Frame):
             return
         argv = shell_argv(self._mode.get(), command)
         self._remember(command)
+        self._last_command = command  # audit target for this run's _finish
         self._queue = queue.Queue()
         self._stop_event = threading.Event()
         self._set_busy(True)  # entry + radios disabled
@@ -182,6 +184,8 @@ class ConsoleFrame(ttk.Frame):
                 stdin=subprocess.DEVNULL,
                 creationflags=runner.CREATE_NO_WINDOW)
         except OSError as exc:
+            audit.record("console_command", command[:200], "failed",
+                         str(exc))
             self._running = False
             self._set_busy(False)
             self._run_button.configure(text="Run", command=self._run)
@@ -233,6 +237,7 @@ class ConsoleFrame(ttk.Frame):
     def _finish(self, returncode):
         if not self._running:
             return  # already finalized (e.g. by Stop) — ignore late "done"
+        cmd = self._last_command  # captured before the state resets below
         self._set_busy(False)  # re-enable FIRST so the UI never wedges
         self._running = False
         self._proc = None
@@ -241,10 +246,15 @@ class ConsoleFrame(ttk.Frame):
         stopped = self._stop_event is not None and self._stop_event.is_set()
         self._stop_event = None
         if stopped:
+            audit.record("console_command", cmd[:200], "failed",
+                         "stopped by user")
             self.status.set_success("Command stopped.")
         elif returncode in (0, None):
+            audit.record("console_command", cmd[:200], "ok")
             self.status.set_success("Command finished.")
         else:
+            audit.record("console_command", cmd[:200], "failed",
+                         f"exit code {returncode}")
             excerpt = self._output.get("1.0", "end-1c")[:200]
             self.status.set_error(
                 f"Command exited with code {returncode}: {excerpt}")

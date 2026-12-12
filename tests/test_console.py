@@ -72,6 +72,11 @@ class ConsoleFrameTests(unittest.TestCase):
 
     def setUp(self):
         self.frame = console.ConsoleFrame(self.root)
+        # Existing tests drive real _finish paths; keep them from appending
+        # to the developer's real audit.log (new tests re-patch inside).
+        record_patcher = patch.object(console.audit, "record")
+        record_patcher.start()
+        self.addCleanup(record_patcher.stop)
 
     def _run_and_finish(self, command, proc=None):
         """Drive one mocked command end-to-end: _run -> reader -> drain."""
@@ -159,6 +164,55 @@ class ConsoleFrameTests(unittest.TestCase):
         self.assertEqual(str(self.frame._run_button.cget("text")), "Run")
         self.assertEqual(
             str(self.frame._command_entry.cget("state")), "normal")
+
+    def test_finish_zero_records_audit_ok(self):
+        with patch.object(console.audit, "record") as fake_record:
+            self._run_and_finish("whoami")
+        fake_record.assert_called_once_with(
+            "console_command", "whoami", "ok")
+
+    def test_finish_nonzero_records_audit_failed_exit_code(self):
+        with patch.object(console.audit, "record") as fake_record:
+            self._run_and_finish("netsh something", proc=_fake_proc(rc=1))
+        fake_record.assert_called_once_with(
+            "console_command", "netsh something", "failed", "exit code 1")
+
+    def test_stop_records_audit_failed_stopped_by_user(self):
+        proc = _fake_proc()
+        with patch.object(console.subprocess, "Popen", return_value=proc), \
+             patch.object(console.threading, "Thread"), \
+             patch.object(console, "runner"), \
+             patch.object(console.audit, "record") as fake_record:
+            self.frame._command_entry.insert(0, "ping -t 8.8.8.8")
+            self.frame._run()
+            self.frame._stop()
+            # a late reader sentinel must not record a second entry
+            self.frame._queue.put(("done", 1))
+            self.frame._drain()
+        fake_record.assert_called_once_with(
+            "console_command", "ping -t 8.8.8.8", "failed", "stopped by user")
+
+    def test_popen_failure_records_audit_failed(self):
+        with patch.object(console.subprocess, "Popen",
+                          side_effect=OSError("No such file")), \
+             patch.object(console.audit, "record") as fake_record:
+            self.frame._command_entry.insert(0, "whoami")
+            self.frame._run()
+        fake_record.assert_called_once_with(
+            "console_command", "whoami", "failed", "No such file")
+
+    def test_finish_records_once_when_called_twice(self):
+        with patch.object(console.audit, "record") as fake_record:
+            self._run_and_finish("whoami")
+            self.frame._finish(0)
+            self.frame._finish(1)
+        self.assertEqual(fake_record.call_count, 1)
+
+    def test_long_command_truncated_to_two_hundred_chars(self):
+        with patch.object(console.audit, "record") as fake_record:
+            self._run_and_finish("x" * 250)
+        fake_record.assert_called_once_with(
+            "console_command", "x" * 200, "ok")
 
     def test_stop_dispatches_taskkill_off_the_gui_thread(self):
         proc = _fake_proc()

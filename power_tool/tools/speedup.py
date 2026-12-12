@@ -7,7 +7,7 @@ from pathlib import Path
 from tkinter import ttk
 from typing import Mapping
 
-from power_tool.core import runner, tasks, widgets
+from power_tool.core import audit, runner, tasks, widgets
 
 BROWSER_PROCESSES = {"Chrome": "chrome.exe", "Edge": "msedge.exe",
                      "Firefox": "firefox.exe"}
@@ -281,9 +281,13 @@ class SpeedupFrame(ttk.Frame):
         self.status.set_working(
             "Cleaning temp folders"
             + (f" and {', '.join(browsers)}" if browsers else "") + "...")
+        target = ", ".join(["TEMP"] + browsers
+                           + (["Recycle Bin"] if clear_recycle else []))
         tasks.BackgroundTask(
             self,
-            work=lambda: self._work(browsers, clear_recycle),
+            work=audit.audited(
+                "speedup_clean", target,
+                lambda: self._work(browsers, clear_recycle)),
             on_done=lambda result: self._on_done(result, reboot),
             on_error=self._on_error,
         ).start()
@@ -392,7 +396,8 @@ class SpeedupFrame(ttk.Frame):
             f"Cleaning and restarting: {', '.join(selected)}...")
         tasks.BackgroundTask(
             self,
-            work=partial(clean_and_restart, selected),
+            work=audit.audited("speedup_browser_clean", ", ".join(selected),
+                               partial(clean_and_restart, selected)),
             on_done=self._on_clean_restart_done,
             on_error=self._on_clean_restart_error,
         ).start()

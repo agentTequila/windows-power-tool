@@ -299,5 +299,69 @@ class CleanRestartFrameTests(FrameSetupMixin, unittest.TestCase):
         self.assertIn("Edge executable not found", text)
 
 
+class SpeedupAuditTests(FrameSetupMixin, unittest.TestCase):
+    """Each cleaning BackgroundTask writes exactly one audit entry."""
+
+    @patch.object(speedup.tasks, "BackgroundTask")
+    def test_clean_records_ok_with_summary_target(self, fake_task):
+        self.frame._browser_vars["Chrome"].set(True)
+        self.frame._bin_var.set(True)
+        with patch.object(speedup.widgets, "guard_admin", return_value=True), \
+             patch.object(self.frame, "_work",
+                          return_value={"removed": 0, "freed": 0,
+                                        "skipped": 0,
+                                        "browsers": ["Chrome"]}), \
+             patch.object(speedup.audit, "record") as fake_record:
+            self.frame._start(reboot=False)
+            work = fake_task.call_args.kwargs["work"]
+            work()
+        fake_record.assert_called_once_with(
+            "speedup_clean", "TEMP, Chrome, Recycle Bin", "ok")
+
+    @patch.object(speedup.tasks, "BackgroundTask")
+    def test_clean_failure_records_audit_failed(self, fake_task):
+        error = RuntimeError("disk on fire")
+        with patch.object(speedup.widgets, "guard_admin", return_value=True), \
+             patch.object(self.frame, "_work", side_effect=error), \
+             patch.object(speedup.audit, "record") as fake_record:
+            self.frame._start(reboot=False)
+            work = fake_task.call_args.kwargs["work"]
+            with self.assertRaises(RuntimeError) as ctx:
+                work()
+        self.assertIs(ctx.exception, error)
+        fake_record.assert_called_once_with(
+            "speedup_clean", "TEMP", "failed", error)
+
+    @patch.object(speedup.tasks, "BackgroundTask")
+    def test_browser_clean_records_ok(self, fake_task):
+        self.frame._browser_vars["Firefox"].set(True)
+        result = {"cleaned": ["Firefox"], "launched": ["Firefox"],
+                  "not_found": []}
+        with patch.object(speedup.widgets, "guard_admin", return_value=True), \
+             patch.object(speedup, "clean_and_restart",
+                          return_value=result), \
+             patch.object(speedup.audit, "record") as fake_record:
+            self.frame._clean_restart_browsers()
+            work = fake_task.call_args.kwargs["work"]
+            work()
+        fake_record.assert_called_once_with(
+            "speedup_browser_clean", "Firefox", "ok")
+
+    @patch.object(speedup.tasks, "BackgroundTask")
+    def test_browser_clean_failure_records_audit_failed(self, fake_task):
+        self.frame._browser_vars["Edge"].set(True)
+        error = RuntimeError("taskkill failed")
+        with patch.object(speedup.widgets, "guard_admin", return_value=True), \
+             patch.object(speedup, "clean_and_restart", side_effect=error), \
+             patch.object(speedup.audit, "record") as fake_record:
+            self.frame._clean_restart_browsers()
+            work = fake_task.call_args.kwargs["work"]
+            with self.assertRaises(RuntimeError) as ctx:
+                work()
+        self.assertIs(ctx.exception, error)
+        fake_record.assert_called_once_with(
+            "speedup_browser_clean", "Edge", "failed", error)
+
+
 if __name__ == "__main__":
     unittest.main()
