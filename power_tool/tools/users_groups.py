@@ -140,8 +140,12 @@ def _audited(action: str, target: str, work, redact: str = ""):
             value = work()
         except BaseException as exc:
             try:
-                audit.record(action, target, "failed",
-                             str(exc).replace(redact, "****"))
+                detail = str(exc)
+                # ps_quote doubles single quotes, so an echoed command line
+                # shows the password as 'a''b' -- redact both spellings.
+                for secret in (redact, redact.replace("'", "''")):
+                    detail = detail.replace(secret, "****")
+                audit.record(action, target, "failed", detail)
             except BaseException:
                 pass
             raise

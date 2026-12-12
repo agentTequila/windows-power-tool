@@ -501,6 +501,34 @@ class UsersGroupsFrameTests(unittest.TestCase):
             str(v) for v in fake_record.call_args.kwargs.values())
         self.assertNotIn("S3cret!", seen)
 
+    def test_reset_password_failure_masks_powershell_quoted_form(self):
+        self._load()
+        self.frame._tree.selection_set("0")
+        password = "a'b"
+        quoted = password.replace("'", "''")  # what ps_quote emits
+        error = RuntimeError(
+            "PowerShell failed: Set-LocalUser -Name 'admin' "
+            f"-Password (ConvertTo-SecureString '{quoted}' ...)")
+        with patch.object(users_groups.audit, "record") as fake_record, \
+             patch.object(users_groups.runner, "run_powershell_checked",
+                          side_effect=error), \
+             patch.object(users_groups.widgets, "confirm",
+                          return_value=True), \
+             patch.object(users_groups.simpledialog, "askstring",
+                          return_value=password):
+            self.frame._reset_password()
+            work = self.fake_task.call_args.kwargs["work"]
+            with self.assertRaises(RuntimeError):
+                work()
+        fake_record.assert_called_once()
+        args = fake_record.call_args.args
+        self.assertEqual(args[:3], ("user_password_reset", "admin", "failed"))
+        seen = " ".join(str(a) for a in args) + " " + " ".join(
+            str(v) for v in fake_record.call_args.kwargs.values())
+        self.assertNotIn(password, seen)
+        self.assertNotIn(quoted, seen)
+        self.assertIn("****", seen)
+
     def test_start_action_without_audit_action_records_nothing(self):
         with patch.object(users_groups.audit, "record") as fake_record, \
              patch.object(users_groups.runner,
@@ -729,6 +757,33 @@ class AddUserFlowTests(unittest.TestCase):
         seen = " ".join(str(a) for a in args) + " " + " ".join(
             str(v) for v in fake_record.call_args.kwargs.values())
         self.assertNotIn("s3cret", seen)
+
+    def test_add_user_failure_masks_powershell_quoted_password(self):
+        password = "a'b"
+        quoted = password.replace("'", "''")  # what ps_quote emits
+        error = RuntimeError(
+            "PowerShell failed: New-LocalUser -Name 'bob' "
+            f"-Password (ConvertTo-SecureString '{quoted}' ...)")
+        with self._prompts(password=password, confirm=password), \
+             patch.object(users_groups.messagebox, "askyesno",
+                          return_value=True), \
+             patch.object(users_groups.widgets, "confirm",
+                          return_value=True), \
+             patch.object(users_groups.audit, "record") as fake_record, \
+             patch.object(users_groups.runner, "run_powershell_checked",
+                          side_effect=error):
+            self.frame._add_user()
+            work = self.fake_task.call_args.kwargs["work"]
+            with self.assertRaises(RuntimeError):
+                work()
+        fake_record.assert_called_once()
+        args = fake_record.call_args.args
+        self.assertEqual(args[:3], ("user_add", "bob", "failed"))
+        seen = " ".join(str(a) for a in args) + " " + " ".join(
+            str(v) for v in fake_record.call_args.kwargs.values())
+        self.assertNotIn(password, seen)
+        self.assertNotIn(quoted, seen)
+        self.assertIn("****", seen)
 
 
 if __name__ == "__main__":
